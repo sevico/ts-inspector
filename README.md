@@ -6,15 +6,15 @@ TS Inspector 是面向多媒体工程师的本地 MPEG-TS 分析工具。用它�
 
 ## 下载
 
-发行包、版本说明和校验文件统一放在 [GitHub Releases](https://github.com/sevico/ts-inspector/releases)。下表是当前候选版 `v0.3.2-rc.1` 的下载入口。请使用具有仓库写权限的 GitHub 账号访问 [Release 草稿](https://github.com/sevico/ts-inspector/releases/tag/untagged-0d6007f43eee96127de2)。
+当前公开版本为发布候选版 `v0.3.2-rc.1`。下表的发行包可直接下载，无需登录 GitHub。[v0.3.2-rc.1 发布说明](https://github.com/sevico/ts-inspector/releases/tag/v0.3.2-rc.1) · [GitHub Releases](https://github.com/sevico/ts-inspector/releases)
 
-| 平台 | 发行包内容 | 候选版下载 |
+| 平台 | 发行包内容 | 下载 |
 | --- | --- | --- |
-| Windows x64 | 便携桌面应用、CLI 和测试样片 | [下载 Windows ZIP](https://github.com/sevico/ts-inspector/releases/download/untagged-0d6007f43eee96127de2/TS-Inspector-v0.3.2-rc.1-windows-x64.zip) |
-| macOS 和 Linux | 命令行工具，两个系统均提供 amd64 和 arm64 | [下载 CLI TAR.GZ](https://github.com/sevico/ts-inspector/releases/download/untagged-0d6007f43eee96127de2/TS-Inspector-v0.3.2-rc.1-macOS-Linux-CLI.tar.gz) |
-| 源码 | Go 解析器、桌面应用源码、样片和分发许可证 | [下载源码 ZIP](https://github.com/sevico/ts-inspector/releases/download/untagged-0d6007f43eee96127de2/TS-Inspector-v0.3.2-rc.1-source.zip) |
+| Windows x64 | 便携桌面应用、CLI 和测试样片 | [下载 Windows ZIP](https://github.com/sevico/ts-inspector/releases/download/v0.3.2-rc.1/TS-Inspector-v0.3.2-rc.1-windows-x64.zip) |
+| macOS 和 Linux | 命令行工具，两个系统均提供 amd64 和 arm64 | [下载 CLI TAR.GZ](https://github.com/sevico/ts-inspector/releases/download/v0.3.2-rc.1/TS-Inspector-v0.3.2-rc.1-macOS-Linux-CLI.tar.gz) |
+| 源码 | Go 解析器、桌面应用源码、样片和分发许可证 | [下载源码 ZIP](https://github.com/sevico/ts-inspector/releases/download/v0.3.2-rc.1/TS-Inspector-v0.3.2-rc.1-source.zip) |
 
-用 [SHA256SUMS.txt](https://github.com/sevico/ts-inspector/releases/download/untagged-0d6007f43eee96127de2/SHA256SUMS.txt) 核对下载文件的 SHA-256。[BUILD-INFO.json](https://github.com/sevico/ts-inspector/releases/download/untagged-0d6007f43eee96127de2/BUILD-INFO.json) 记录了源码提交、构建工具版本和检查结果。
+校验清单包含发行包的 SHA-256，构建记录包含源码提交、工具版本和检查结果。[下载 SHA256SUMS.txt](https://github.com/sevico/ts-inspector/releases/download/v0.3.2-rc.1/SHA256SUMS.txt) · [下载 BUILD-INFO.json](https://github.com/sevico/ts-inspector/releases/download/v0.3.2-rc.1/BUILD-INFO.json)
 
 ## Windows 桌面版快速上手
 

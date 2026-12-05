@@ -1,64 +1,98 @@
 # TS Inspector
 
-TS Inspector 是一个本地 MPEG-TS 分析工具，支持 HLS 单切片、合并后的 TS 文件以及引用本地 TS 切片的 `.m3u8` 媒体播放列表。桌面界面与命令行共用 Go 扫描器。项目采用 MIT 许可证。
+TS Inspector 是面向多媒体工程师的本地 MPEG-TS 分析工具。用它检查 HLS 的单个 TS 切片、合并 TS 或本地 M3U8 的音视频参数，查看 PTS/DTS 曲线，并将异常定位到具体的 PID、包号和字节偏移。
 
-## 使用 Windows 便携版
+桌面版和命令行共用 Go 解析器。文件解析和报告生成在本机完成，运行无需 FFmpeg 或 ffprobe。
 
-1. 解压 Windows x64 便携包，双击 `TS Inspector.exe`。
-2. 打开或拖入 `.ts` 或本地 `.m3u8`。便携包里的 `samples/segments_clock_reset.ts` 和 `samples/timestamps-discontinuity.m3u8` 包含相同的两个切片，可以比较疑似 DTS 回退和清单声明的断点。
-3. 切换到「PTS / DTS」查看音视频轨迹，点击曲线或用方向键选择样本。左侧支持按 PID 筛选，证据栏显示时间戳、包号、偏移和包 Hex。右上角可导出 JSON。
+## 下载
 
-音视频参数、时间戳和 TS 诊断均由 Go 在本地读取。安装与运行无需 FFmpeg 或 ffprobe。Windows 桌面需要 Microsoft WebView2 Runtime。出现缺少运行时的提示时，可从微软下载 Evergreen Runtime。[微软 WebView2 下载页](https://developer.microsoft.com/microsoft-edge/webview2/#download-section)
+发行包、版本说明和校验文件统一放在 [GitHub Releases](https://github.com/sevico/ts-inspector/releases)。下表是当前候选版 `v0.3.2-rc.1` 的下载入口。请使用具有仓库写权限的 GitHub 账号访问 [Release 草稿](https://github.com/sevico/ts-inspector/releases/tag/untagged-0d6007f43eee96127de2)。
 
-v0.3.1 修复 Windows 文件对话框切换焦点时可能退出的问题。桌面构建使用带焦点修复的 WebView2 Go 绑定，源码包的 `desktop/third_party/go-webview2/TS-INSPECTOR.md` 记录补丁来源和回归测试。
+| 平台 | 发行包内容 | 候选版下载 |
+| --- | --- | --- |
+| Windows x64 | 便携桌面应用、CLI 和测试样片 | [下载 Windows ZIP](https://github.com/sevico/ts-inspector/releases/download/untagged-0d6007f43eee96127de2/TS-Inspector-v0.3.2-rc.1-windows-x64.zip) |
+| macOS 和 Linux | 命令行工具，两个系统均提供 amd64 和 arm64 | [下载 CLI TAR.GZ](https://github.com/sevico/ts-inspector/releases/download/untagged-0d6007f43eee96127de2/TS-Inspector-v0.3.2-rc.1-macOS-Linux-CLI.tar.gz) |
+| 源码 | Go 解析器、桌面应用源码、样片和分发许可证 | [下载源码 ZIP](https://github.com/sevico/ts-inspector/releases/download/untagged-0d6007f43eee96127de2/TS-Inspector-v0.3.2-rc.1-source.zip) |
+
+用 [SHA256SUMS.txt](https://github.com/sevico/ts-inspector/releases/download/untagged-0d6007f43eee96127de2/SHA256SUMS.txt) 核对下载文件的 SHA-256。[BUILD-INFO.json](https://github.com/sevico/ts-inspector/releases/download/untagged-0d6007f43eee96127de2/BUILD-INFO.json) 记录了源码提交、构建工具版本和检查结果。
+
+## Windows 桌面版快速上手
+
+1. 解压 Windows 便携包，双击 `TS Inspector.exe`。
+2. 点「打开文件」或拖入 `.ts`、`.m3u8`。第一次可以试用随包提供的 `samples/timestamps-discontinuity.m3u8`，查看带声明断点的 HLS 时间轴。
+3. 在总览查看流参数。切换到「PTS / DTS」或「码率与包」，按 PID 筛选，点选曲线样本或异常事件以检查原始包。「导出 JSON」可保存分析结果。
+
+如果应用提示缺少 WebView2 Runtime，安装 Microsoft Edge WebView2 Evergreen Runtime 后重新打开。[Microsoft WebView2 下载页](https://developer.microsoft.com/microsoft-edge/webview2/#download-section)
+
+![TS Inspector 桌面版显示 HLS 样片的音视频参数和跨切片断点的 PTS/DTS 曲线](docs/images/hls-timestamps.jpg)
+
+## 可以分析什么
+
+- **文件和节目概览。** 查看文件大小、估算时长、码率、PAT/PMT 节目结构、各 PID 的流类型与包计数。
+- **音视频参数。** 从有效的参数头读取 H.264/H.265 的 Profile、分辨率、像素格式和可用的标称帧率，以及 AAC-ADTS 的 Profile、采样率和声道配置。参数可追溯到对应的 TS 包。
+- **时间戳与音画起始差。** 按 PID 查看 PTS、DTS 及 HLS 时钟区间，定位 DTS 回退或异常间隔。时间戳页也会列出同一时钟区间内音视频的起始 PTS 差。
+- **传输异常与原始证据。** 检查连续计数器（CC）、传输错误标志（TEI）、失同步、尾部残包、节目表和 PCR 异常。详情可查看包号、字节偏移及十六进制内容，HLS 报告还给出切片名和切片内偏移。
+
+适用输入为明文、188 字节包长的 MPEG-TS，以及引用本地 MPEG-TS 切片的 HLS 媒体清单。移动清单时请保留与切片的相对路径。支持 `EXT-X-DISCONTINUITY`、`EXT-X-BYTERANGE` 和本地 TS `EXT-X-MAP`。
+
+<details>
+<summary>分析口径与长文件处理</summary>
+
+- 包号从 0 起算。发生重新同步后，单个 TS 报告中的字节偏移仍使用源文件坐标。识别到 192 或 204 字节包时会提示具体包长。
+- CC 检查考虑回绕、仅有 adaptation field 的包、合法重复包和显式 discontinuity。节目结构采用扫描到的最新完整有效 PAT 及各节目的最新有效 PMT。缺失节目表时，可从有效 SPS 或连续的 ADTS 帧识别 PID。
+- 有足够且连续的 PCR 时，按文件位置在 PCR 样点之间估算时间，再按窗口内 TS 包字节计算码率。PCR 覆盖不足或不连续时按文件偏移统计包数。处理回绕后，同一 PID 的 PCR 逆跳或超过 2 秒的相邻间隔标为待确认。
+- 从 PES 包头提取 PTS 及显式写入的 DTS，保留原始 90 kHz 值，并按节目和时钟区间展开 33 位回绕。连续性提示以实测 DTS 为主，视频帧重排序也会改变 PTS 顺序。DTS 间隔的初始参考值为 2 秒，累积四个连续正间隔后，参考值为近期中位间隔的六倍，最低 500 ms。
+- 清单声明的 `EXT-X-DISCONTINUITY` 开启新时钟区间。直接分析合并 TS 时，DTS 回退标为疑似重置。音画起始 PTS 差采用同一节目同一时钟区间内各轨的首个有效 PTS，正值表示音频起始时间戳较晚。
+- 参数取自每条流首个有效 SPS 或 ADTS 头，可来自播放列表中的后续切片。标称帧率使用 SPS VUI 的声明。缺少有效参数、加扰或 ADTS 声道配置为 0 时，对应字段显示未知。
+- 大文件按块读取，桌面扫描可取消。图表最多展示 240 个码率窗口和每个 PID 的 512 个时间戳样本，时间戳采样保留首末点。报告最多保存 4,096 个时钟区间起点、2,048 条音画起始差和 10,000 条事件证据，并保留区间与事件的总数。
+
+</details>
 
 ## 命令行
 
-`ts-inspector` 是 Linux 和 macOS 二进制的文件名，Windows 便携包中对应 `TS-Inspector-cli.exe`。
+在 macOS 或 Linux 上，解压 CLI 包后进入对应系统和架构的目录。例如 Apple Silicon 使用 `darwin-arm64`，常见的 x64 Linux 使用 `linux-amd64`。将示例中的文件路径和字节偏移替换为自己的分析对象。
 
 ```sh
-ts-inspector analyze segment.ts
-ts-inspector analyze --json segment.ts > segment.ts-report.json
-ts-inspector analyze --json local.m3u8 > local.ts-report.json
-ts-inspector analyze --no-probe segment.ts
-ts-inspector packet --offset 0x5514 segment.ts
+./ts-inspector analyze capture.ts
+./ts-inspector analyze --json local.m3u8 > local.ts-report.json
+./ts-inspector packet --offset 0x234 capture.ts
 ```
 
-`packet` 读取指定的原始字节偏移，支持十进制和 `0x`。`--no-probe` 跳过编解码参数读取。报告包含 `schemaVersion`、工具版本、各 PID 的包计数和诊断结果。`probe.source` 为 `native`，`probe.state` 记录已读到参数、未读到参数或主动跳过（`ok`、`empty`、`disabled`）。
+Windows CLI 随便携包提供。可以在解压目录里用 PowerShell 分析随附样片。
 
-## 分析口径
+```powershell
+.\TS-Inspector-cli.exe analyze .\samples\segment_00.ts
+```
 
-- 扫描明文的 188 字节 MPEG-TS。程序按内容识别包长，识别到 192 或 204 字节包时给出具体提示。包号从 0 起算，单个 TS 的字节偏移是源文件坐标，发生重新同步后仍可用。
-- CC 检查考虑回绕、仅有 adaptation field 的包、合法重复包和显式 discontinuity。TEI、失同步、末尾残包、无有效 PAT/PMT 和节目表 CRC 校验结果各有定位或全文件记录。缺失的节目表可能在 HLS 初始化段中。
-- 有足够且连续的 PCR 时，按文件位置在 PCR 样点之间估算相对时间，并以窗口内 TS 包字节计算码率。PCR 不连续或覆盖不足时，界面显示按文件偏移统计的包数。时长来源标在总览里。
-- 处理正常回绕后，同一 PID 上的 PCR 逆跳或超过 2 秒的相邻间隔标为待确认。节目结构取自扫描到的最近一份完整有效 PAT 和各节目的最近一份有效 PMT。
-- 从 PES 包头提取 PTS 和已显式记录的 DTS，保留原始 90 kHz 数值。按同一节目、同一时钟区间展开 33 位回绕。视频 PTS 可因重排序而变化，连续性提示以实测 DTS 为主。DTS 间隔初始参考 2 秒，累积四个连续正间隔后，按近期中位间隔的六倍计算，最低 500 ms。
-- 本地媒体清单支持明文 MPEG-TS、`EXT-X-DISCONTINUITY`、`EXT-X-BYTERANGE` 和本地 TS `EXT-X-MAP`。清单声明的断点开启新时钟区间。单独分析合并 TS 时，DTS 回退作为疑似重置。播放列表的 JSON 同时提供聚合字节偏移、切片名和源文件内偏移。
-- 从每条流首个有效 SPS 读取 H.264／H.265 的 Profile、裁切后分辨率和像素格式。从可换算为帧率的 SPS VUI 读取标称帧率，并在界面及 JSON 标出来源。AAC-ADTS 提供头部声明的 AAC Profile、核心采样率和声道配置。ADTS 的声道配置为 0 时，声道数显示未知。
-- 参数在 TS 扫描期间提取，可来自播放列表中后续切片。总览和 JSON 标记参数所在的 TS 包和字节偏移。缺失节目表时，可从有效 SPS 或连续的 ADTS 帧识别 PID。其他编码的详细参数、缺失 VUI 声明的帧率，以及加扰或缺少有效参数头的字段显示未知。
-- 音画起始 PTS 差取同一节目同一时钟区间中各轨第一个带 PTS 的 PES。正值表示音频起始时间戳较晚，可以用它定位时间轴的偏移。
-- 大文件按块读取，码率图最多 240 个窗口，时间戳图最多保留每个 PID 的 512 个采样点并保留首末点。报告记录最多 4,096 个时钟区间的起点、2,048 个音画起始差和 10,000 条事件证据。区间和事件总数保留在 JSON 中。桌面扫描可以取消。
+`--no-probe` 跳过编解码参数读取，保留 TS 结构和时间戳诊断。`packet --offset` 支持十进制和 `0x` 十六进制偏移。JSON 报告包含 `schemaVersion`、工具版本、PID 统计和诊断证据。`probe.source` 为 `native`，`probe.state` 用 `ok`、`empty` 或 `disabled` 标记参数读取结果。
 
 ## 从源码构建
 
-命令行使用 Go 1.23 或以上，桌面使用 Go 1.26 或以上、Node.js 22.18 或以上，以及 Wails CLI `v2.14.0`。
+CLI 需要 Go 1.23 或以上。
 
 ```sh
 go test ./...
-go build -trimpath -o ts-inspector ./cmd/ts-inspector
+go build -trimpath ./cmd/ts-inspector
+```
+
+构建桌面应用需要 Go 1.26 或以上、Node.js 22.18 或以上，以及 Wails CLI `v2.14.0`。产物位于 `desktop/build/bin/`。
+
+```sh
 go install github.com/wailsapp/wails/v2/cmd/wails@v2.14.0
 cd desktop
 wails build -trimpath
 ```
 
-桌面产物位于 `desktop/build/bin/`。应用内的网页资源随程序打包，分析在本机进行。
-
-| 桌面目标 | 构建依赖与命令 |
+| 桌面目标 | 构建与运行说明 |
 | --- | --- |
-| Windows | 需要 WebView2 Runtime。构建时可用 `wails build -trimpath -webview2 error`。 |
-| macOS | 安装 Xcode Command Line Tools 后运行 `wails build -trimpath`。对外分发时可按目标要求签名与公证。 |
-| Linux | 安装 GCC、pkg-config、GTK3 和 WebKitGTK 开发包。Ubuntu 24.04 等使用 `libgtk-3-dev libwebkit2gtk-4.1-dev`，并运行 `wails build -trimpath -tags webkit2_41`。 |
+| Windows | 运行时需要 WebView2 Runtime。可用 `wails build -trimpath -webview2 error` 在缺少运行时时显示提示。 |
+| macOS | 安装 Xcode Command Line Tools。面向用户分发时可按目标要求签名与公证。 |
+| Linux | 安装 GCC、pkg-config、GTK3 和 WebKitGTK 开发包。使用 WebKitGTK 4.1 的发行版可用 `wails build -trimpath -tags webkit2_41`。 |
 
-平台依赖见 [Wails v2 构建文档](https://v2.wails.io/docs/gettingstarted/installation/)。`internal/analyzer` 为扫描、参数解析和证据读取代码，`cmd/ts-inspector` 为 CLI，`desktop` 为 Wails 与 React/TypeScript 界面。视频参数集使用 [mediacommon](https://github.com/bluenviron/mediacommon/tree/v2.3.0) 的 MIT 许可 Go 解析器。
+编译环境安装说明见 [Wails v2 文档](https://v2.wails.io/docs/gettingstarted/installation/)。候选包的构建、校验和实机验收步骤见 [RELEASE.md](RELEASE.md)。
 
-候选包的构建、校验和实机验收流程见 [RELEASE.md](RELEASE.md)。
+## 反馈与贡献
+
+欢迎报告解析异常、平台兼容问题或提出改进建议。提交时请注明工具版本、操作系统、输入类型和复现步骤，可附上适合公开分享的最小样片或 JSON 报告。[GitHub Issues](https://github.com/sevico/ts-inspector/issues)
+
+TS Inspector 采用 [MIT 许可证](LICENSE)。测试样片和生成来源见 [样片说明](samples/README.md)。

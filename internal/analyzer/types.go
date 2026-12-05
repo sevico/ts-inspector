@@ -1,7 +1,7 @@
 package analyzer
 
 const (
-	Version    = "0.3.2-rc.1"
+	Version    = "0.4.0-dev"
 	PacketSize = 188
 	nullPID    = 0x1fff
 )
@@ -18,6 +18,7 @@ type Report struct {
 	Timeline      Timeline         `json:"timeline"`
 	Timestamps    TimestampReport  `json:"timestamps"`
 	Segments      []SegmentInfo    `json:"segments,omitempty"`
+	Partial       bool             `json:"partial,omitempty"`
 	EventCount    int64            `json:"eventCount"`
 	EventCounts   map[string]int64 `json:"eventCounts"`
 	Events        []Event          `json:"events"`

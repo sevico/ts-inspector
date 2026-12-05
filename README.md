@@ -35,6 +35,14 @@ TS Inspector 是面向多媒体工程师的本地 MPEG-TS 分析工具。用它�
 
 适用输入为明文、188 字节包长的 MPEG-TS，以及引用本地 MPEG-TS 切片的 HLS 媒体清单。移动清单时请保留与切片的相对路径。支持 `EXT-X-DISCONTINUITY`、`EXT-X-BYTERANGE` 和本地 TS `EXT-X-MAP`。
 
+### 本地 HLS 切片诊断（0.4.0 开发版）
+
+打开本地 M3U8 后使用「HLS 切片」查看媒体序号、清单时长、各 PID 的首末 PTS/DTS 与 CC、TEI 计数。点选切片可查看它的事件和独立重扫的时间戳图。图中点选时间戳可定位同一份报告里的聚合偏移和源切片包。
+
+相邻切片的 DTS 差以同一 PID 的观测值计算，沿用时钟回绕和异常间隔的判断。清单声明的断点单独显示。缺片或不可解析的切片会标记为不可用，报告继续保留其余切片，并用 `partial` 标记覆盖不全。缺失范围后的可用片使用新的时钟比较区间。
+
+CLI 用 `analyze --json local.m3u8` 导出相同的切片摘要。`timestamps --segment 2 local.m3u8` 读取单片的详细时间戳，参数是报告里的 `segments[].index`，从 1 起算。媒体序号取自清单，以字符串保存完整精度。初始化段占用报告索引。
+
 <details>
 <summary>分析口径与长文件处理</summary>
 

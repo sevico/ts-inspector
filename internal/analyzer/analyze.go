@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -32,6 +33,7 @@ type scanner struct {
 	binWidth            int64
 	timestamps          timestampScan
 	codecs              codecScan
+	source              *mediaSource
 }
 
 // Analyze scans a TS file or the local ranges in a media playlist.
@@ -64,7 +66,7 @@ func Analyze(ctx context.Context, input string, options Options) (*Analysis, err
 		return nil, err
 	}
 	s.report.Streams, s.report.Probe = s.codecs.summarize(s.report.Streams, source)
-	if duration := s.report.File.DurationSeconds; duration != nil && *duration > 0 {
+	if duration := s.report.File.DurationSeconds; duration != nil && *duration > 0 && !s.report.Partial {
 		s.report.File.AverageBitrate = valuePtr(float64(source.size) * 8 / *duration)
 	}
 	if !source.unchanged() {
@@ -88,6 +90,7 @@ func newScanner(file FileSummary) *scanner {
 			SchemaVersion: 1, ToolVersion: Version, File: file,
 			Programs: []Program{}, Streams: []Stream{}, PIDs: []PIDStats{},
 			Events: []Event{}, EventCounts: make(map[string]int64),
+			Timeline: Timeline{Bins: []TimeBin{}},
 		},
 		pmts: make(map[uint16]pmt), sections: make(map[uint16]*sectionAssembler),
 		clocks: make(map[uint16]*pcrClock), declaredClocks: make(map[uint16]bool),
@@ -99,40 +102,92 @@ func newScanner(file FileSummary) *scanner {
 
 func (s *scanner) scanSource(ctx context.Context, source *mediaSource, notify func(string, int64)) error {
 	reader := bufio.NewReaderSize(nil, 2*syncWindow)
-	for _, piece := range source.pieces {
+	if !source.playlist {
+		return s.scanPiece(ctx, reader, &source.pieces[0], notify)
+	}
+	s.source = source
+	s.report.Segments = make([]SegmentInfo, len(source.pieces))
+	previous := 0
+	for i, piece := range source.pieces {
+		s.report.Segments[i] = piece.SegmentInfo
+		if !piece.Initialization {
+			if previous != 0 {
+				s.report.Segments[i].Boundary = &SegmentBoundary{PreviousSegment: previous, Status: "unknown"}
+			}
+			previous = piece.Index
+		}
+	}
+
+	gap := false
+	for i := range source.pieces {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if source.playlist {
-			s.report.Segments = append(s.report.Segments, piece.SegmentInfo)
-		}
+		piece, segment := &source.pieces[i], &s.report.Segments[i]
+		where := location{offset: piece.StartOffset, index: s.report.File.PacketCount}
 		if piece.Discontinuity {
-			where := location{offset: piece.StartOffset, index: s.report.File.PacketCount}
-			s.timestamps.markAll(where, "hls_discontinuity")
-			s.clearPacketHistory()
-			if s.report.File.PacketCount > 0 {
-				s.programClockChanged = true
+			s.resetHLSClock(where, "hls_discontinuity")
+			if segment.Boundary != nil {
+				segment.Boundary.Status = "declared"
+			}
+			if s.report.File.PacketCount > 0 && piece.Length > 0 {
 				s.addAt("hls_discontinuity", "notice", nil, where, "The local HLS playlist declares EXT-X-DISCONTINUITY at this segment.")
 			}
-			clear(s.clocks)
-			s.clockOrder = s.clockOrder[:0]
-		}
-		file, err := piece.open()
-		if err != nil {
-			return err
-		}
-		reader.Reset(io.NewSectionReader(file, piece.SourceOffset, piece.Length))
-		err = s.scan(ctx, reader, piece.StartOffset, notify)
-		file.Close()
-		if err != nil {
-			if source.playlist {
-				return fmt.Errorf("segment %d (%s): %w", piece.Index, piece.Name, err)
+		} else if gap {
+			s.resetHLSClock(where, "hls_gap")
+			if segment.Boundary != nil {
+				segment.Boundary.Status = "unavailable"
 			}
-			return err
+		}
+		piece.firstPacket = where.index
+		if !piece.Initialization && piece.Error == "" {
+			piece.pmts, piece.pmtPIDs = maps.Clone(s.pmts), maps.Clone(s.pmtPIDs)
+		}
+		if err := s.scanPiece(ctx, reader, piece, notify); err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			var fileError *os.PathError
+			if errors.As(err, &fileError) {
+				err = fileError.Err
+			}
+			piece.Error = err.Error()
+			segment.Error = piece.Error
+			if segment.Boundary != nil {
+				segment.Boundary.Status = "unavailable"
+				segment.Boundary.DTS = nil
+			}
+			s.report.Partial, s.programClockChanged, gap = true, true, true
+			s.add(Event{
+				Code: "hls_segment_unavailable", Level: "error", Detail: segment.Error,
+				Source: &PacketSource{Segment: segment.Index, Name: segment.Name, Offset: segment.SourceOffset},
+			})
+		} else if !piece.Initialization {
+			gap = false
 		}
 		notify("scan", piece.StartOffset+piece.Length)
 	}
 	return nil
+}
+
+func (s *scanner) scanPiece(ctx context.Context, reader *bufio.Reader, piece *inputPiece, notify func(string, int64)) error {
+	file, err := piece.open()
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	reader.Reset(io.NewSectionReader(file, piece.SourceOffset, piece.Length))
+	return s.scan(ctx, reader, piece.StartOffset, notify)
+}
+
+func (s *scanner) resetHLSClock(where location, reason string) {
+	s.timestamps.markAll(where, reason)
+	s.clearPacketHistory()
+	if s.report.File.PacketCount > 0 {
+		s.programClockChanged = true
+	}
+	clear(s.clocks)
+	s.clockOrder = s.clockOrder[:0]
 }
 
 func (s *scanner) clearPacketHistory() {
@@ -350,6 +405,21 @@ func (s *scanner) addAt(code, level string, pid *uint16, where location, detail 
 func (s *scanner) add(event Event) {
 	s.report.EventCount++
 	s.report.EventCounts[event.Code]++
+	var segment *SegmentInfo
+	if event.Source != nil && s.source != nil {
+		segment = &s.report.Segments[event.Source.Segment-1]
+	} else if event.Offset != nil {
+		segment = s.segmentAt(*event.Offset)
+	}
+	if segment != nil {
+		segment.EventCount++
+		switch event.Code {
+		case "cc_discontinuity":
+			segment.ContinuityErrors++
+		case "tei":
+			segment.TransportErrors++
+		}
+	}
 	if len(s.report.Events) < maxEvents {
 		s.report.Events = append(s.report.Events, event)
 	}

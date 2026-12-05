@@ -20,6 +20,8 @@ type App struct {
 	mu          sync.Mutex
 	cancel      context.CancelFunc
 	current     *analyzer.Analysis
+	detail      context.CancelFunc
+	detailID    uint64
 }
 
 func (a *App) startup(ctx context.Context) {
@@ -51,6 +53,9 @@ func (a *App) Analyze(path string) (*analyzer.Report, error) {
 		return nil, errors.New("已有文件正在分析")
 	}
 	ctx, cancel := context.WithCancel(a.ctx)
+	if a.detail != nil {
+		a.detail()
+	}
 	a.cancel = cancel
 	a.mu.Unlock()
 	defer cancel()
@@ -80,6 +85,9 @@ func (a *App) Cancel() {
 	if a.cancel != nil {
 		a.cancel()
 	}
+	if a.detail != nil {
+		a.detail()
+	}
 }
 
 func (a *App) InspectEvent(index int) (analyzer.Evidence, error) {
@@ -96,6 +104,40 @@ func (a *App) InspectTimestamp(pid uint16, index int) (analyzer.Evidence, error)
 		return analyzer.Evidence{}, errors.New("请先打开 TS 文件")
 	}
 	return analysis.InspectTimestamp(pid, index)
+}
+
+func (a *App) InspectOffset(offset int64) (analyzer.Evidence, error) {
+	analysis := a.activeAnalysis()
+	if analysis == nil {
+		return analyzer.Evidence{}, errors.New("请先打开 TS 文件")
+	}
+	return analysis.InspectOffset(offset)
+}
+
+func (a *App) SegmentTimestamps(index int) (analyzer.TimestampReport, error) {
+	a.mu.Lock()
+	analysis := a.current
+	if analysis == nil || a.cancel != nil {
+		a.mu.Unlock()
+		return analyzer.TimestampReport{}, errors.New("请等待文件分析完成")
+	}
+	if a.detail != nil {
+		a.detail()
+	}
+	ctx, cancel := context.WithCancel(a.ctx)
+	a.detail = cancel
+	a.detailID++
+	id := a.detailID
+	a.mu.Unlock()
+	defer func() {
+		cancel()
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		if a.detailID == id {
+			a.detail = nil
+		}
+	}()
+	return analysis.SegmentTimestamps(ctx, index)
 }
 
 func (a *App) ExportJSON() (string, error) {

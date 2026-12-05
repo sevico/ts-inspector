@@ -1,4 +1,4 @@
-import type { Evidence, Progress, Report } from "./model";
+import type { Evidence, Progress, Report, TimestampReport } from "./model";
 
 interface AppBridge {
   OpenFile(): Promise<string>;
@@ -7,6 +7,8 @@ interface AppBridge {
   Cancel(): Promise<void>;
   InspectEvent(index: number): Promise<Evidence>;
   InspectTimestamp(pid: number, index: number): Promise<Evidence>;
+  InspectOffset(offset: number): Promise<Evidence>;
+  SegmentTimestamps(index: number): Promise<TimestampReport>;
   ExportJSON(): Promise<string>;
   CopyText(text: string): Promise<void>;
 }

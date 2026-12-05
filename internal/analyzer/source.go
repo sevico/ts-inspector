@@ -16,8 +16,11 @@ import (
 
 type inputPiece struct {
 	SegmentInfo
-	path  string
-	stamp os.FileInfo
+	path        string
+	stamp       os.FileInfo
+	firstPacket int64
+	pmts        map[uint16]pmt
+	pmtPIDs     map[uint16]bool
 }
 
 type mediaSource struct {
@@ -59,6 +62,9 @@ func openMedia(ctx context.Context, input string) (*mediaSource, error) {
 }
 
 func (p inputPiece) open() (*os.File, error) {
+	if p.Error != "" {
+		return nil, errors.New(p.Error)
+	}
 	file, err := os.Open(p.path)
 	if err != nil {
 		return nil, err
@@ -97,6 +103,9 @@ func (s *mediaSource) unchanged() bool {
 		return false
 	}
 	for _, piece := range s.pieces {
+		if piece.stamp == nil {
+			continue
+		}
 		info, err := os.Stat(piece.path)
 		if err != nil || !sameSnapshot(piece.stamp, info) {
 			return false
@@ -115,7 +124,7 @@ func (s *mediaSource) isSource(path string) bool {
 		if relative, err := filepath.Rel(path, absolute); err == nil && relative == "." {
 			return true
 		}
-		return info != nil && os.SameFile(stamp, info)
+		return info != nil && stamp != nil && os.SameFile(stamp, info)
 	}
 	if equal(s.path, s.stamp) {
 		return true
@@ -163,6 +172,7 @@ func (s *mediaSource) readPlaylist(ctx context.Context) error {
 	var nextMap, activeMap string
 	var previousPath string
 	var previousRangeEnd int64
+	var sequence, mediaCount uint64
 	header := false
 	lineNo := 0
 
@@ -195,6 +205,11 @@ func (s *mediaSource) readPlaylist(ctx context.Context) error {
 				value, _, _ := strings.Cut(value, ",")
 				nextDuration, err = strconv.ParseFloat(strings.TrimSpace(value), 64)
 				hasDuration = err == nil && nextDuration >= 0 && !math.IsNaN(nextDuration) && !math.IsInf(nextDuration, 0)
+			case "#EXT-X-MEDIA-SEQUENCE":
+				sequence, err = strconv.ParseUint(strings.TrimSpace(value), 10, 64)
+				if err != nil || mediaSeen {
+					return fmt.Errorf("line %d: invalid HLS media sequence", lineNo)
+				}
 			case "#EXT-X-DISCONTINUITY":
 				discontinuity = true
 			case "#EXT-X-BYTERANGE":
@@ -224,20 +239,28 @@ func (s *mediaSource) readPlaylist(ctx context.Context) error {
 				mapKey += fmt.Sprintf(":%d@%d", mapRange.length, mapRange.offset)
 			}
 			if mapKey != activeMap || discontinuity {
-				if _, err := s.addPiece(nextMap, mapRange, true, false, "", 0); err != nil {
+				if _, err := s.addPiece(nextMap, mapRange, SegmentInfo{Initialization: true}, "", 0); err != nil {
 					return fmt.Errorf("line %d: initialization section: %w", lineNo, err)
 				}
 				activeMap = mapKey
 			}
 		}
-		piece, err := s.addPiece(line, nextRange, false, discontinuity, previousPath, previousRangeEnd)
+		if mediaCount > math.MaxUint64-sequence {
+			return fmt.Errorf("line %d: HLS media sequence overflows", lineNo)
+		}
+		segment := SegmentInfo{MediaSequence: strconv.FormatUint(sequence+mediaCount, 10), Discontinuity: discontinuity}
+		if hasDuration {
+			segment.DeclaredDuration = valuePtr(nextDuration)
+		}
+		piece, err := s.addPiece(line, nextRange, segment, previousPath, previousRangeEnd)
 		if err != nil {
 			return fmt.Errorf("line %d: %w", lineNo, err)
 		}
 		previousPath = ""
 		if nextRange != nil {
-			previousPath, previousRangeEnd = piece.path, piece.SourceOffset+piece.Length
+			previousPath, previousRangeEnd = piece.path, piece.SourceOffset+nextRange.length
 		}
+		mediaCount++
 		mediaSeen = true
 		if hasDuration {
 			duration += nextDuration
@@ -258,40 +281,45 @@ func (s *mediaSource) readPlaylist(ctx context.Context) error {
 	return nil
 }
 
-func (s *mediaSource) addPiece(uri string, subrange *playlistRange, initialization, discontinuity bool, previousPath string, previousEnd int64) (inputPiece, error) {
+func (s *mediaSource) addPiece(uri string, subrange *playlistRange, segment SegmentInfo, previousPath string, previousEnd int64) (inputPiece, error) {
 	path, err := localPlaylistPath(filepath.Dir(s.path), uri)
 	if err != nil {
 		return inputPiece{}, err
 	}
-	info, err := os.Stat(path)
-	if err != nil {
-		return inputPiece{}, err
-	}
-	if !info.Mode().IsRegular() || info.Size() == 0 {
-		return inputPiece{}, fmt.Errorf("%s is not a nonempty regular file", filepath.Base(path))
-	}
-	length, offset := info.Size(), int64(0)
+	segment.Index, segment.Name, segment.StartOffset = len(s.pieces)+1, filepath.Base(path), s.size
 	if subrange != nil {
-		length, offset = subrange.length, subrange.offset
-		if !subrange.explicit && !initialization {
+		segment.SourceOffset = subrange.offset
+		if !subrange.explicit && !segment.Initialization {
 			if previousPath != path {
 				return inputPiece{}, errors.New("an implicit HLS byte range needs the previous range of the same file")
 			}
-			offset = previousEnd
+			segment.SourceOffset = previousEnd
 		}
-		if offset > info.Size() || length > info.Size()-offset {
-			return inputPiece{}, fmt.Errorf("HLS byte range exceeds %s", filepath.Base(path))
+		if segment.SourceOffset > math.MaxInt64-subrange.length {
+			return inputPiece{}, errors.New("HLS byte range end is too large")
 		}
 	}
-	if length > math.MaxInt64-s.size-PacketSize {
+	info, statErr := os.Stat(path)
+	switch {
+	case errors.Is(statErr, os.ErrNotExist):
+		segment.Error = "Local file is missing."
+	case statErr != nil:
+		segment.Error = "Cannot access the local file."
+	case !info.Mode().IsRegular() || info.Size() == 0:
+		segment.Error = "Expected a nonempty regular file."
+	case subrange == nil:
+		segment.Length = info.Size()
+	case segment.SourceOffset > info.Size() || subrange.length > info.Size()-segment.SourceOffset:
+		segment.Error = "HLS byte range extends past the local file."
+	default:
+		segment.Length = subrange.length
+	}
+	if segment.Length > math.MaxInt64-s.size-PacketSize {
 		return inputPiece{}, errors.New("playlist byte count is too large")
 	}
-	piece := inputPiece{path: path, stamp: info, SegmentInfo: SegmentInfo{
-		Index: len(s.pieces) + 1, Name: filepath.Base(path), StartOffset: s.size, SourceOffset: offset,
-		Length: length, Initialization: initialization, Discontinuity: discontinuity,
-	}}
+	piece := inputPiece{path: path, stamp: info, SegmentInfo: segment}
 	s.pieces = append(s.pieces, piece)
-	s.size += length
+	s.size += segment.Length
 	return piece, nil
 }
 

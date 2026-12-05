@@ -1,4 +1,5 @@
 import type { PIDStats, Report } from "./model";
+import { version as appVersion } from "../package.json";
 import { codecName, count, fileSize, fps, hex, kindName, pidText, timecode } from "./format";
 import { Icon } from "./Icon";
 
@@ -40,7 +41,7 @@ export function Sidebar({ report, pid, onPID }: {
       <div className="sidebar-footer">
         <span className="status-dot" data-state={report?.probe.state ?? "idle"} />
         <span>本地分析</span>
-        <span className="mono">v{report?.toolVersion ?? "0.3.2-rc.1"}</span>
+        <span className="mono">v{report?.toolVersion ?? appVersion}</span>
       </div>
     </aside>
   );
@@ -70,7 +71,8 @@ export function Summary({ report }: { report: Report }) {
     ["估算时长", file.durationSeconds === undefined ? "—" : timecode(file.durationSeconds),
       file.durationSource === "pcr" ? "PCR 估算" : file.durationSource === "hls" ? "HLS EXTINF 总和" : "时基未定"],
     ["文件大小", fileSize(file.sizeBytes), count(file.sizeBytes) + " B"],
-    ["平均总码率", file.averageBitrate === undefined ? "—" : (file.averageBitrate / 1e6).toFixed(2) + " Mb/s", "全部 TS 字节"],
+    ["平均总码率", file.averageBitrate === undefined ? "—" : (file.averageBitrate / 1e6).toFixed(2) + " Mb/s",
+      report.partial ? "切片不全" : "全部 TS 字节"],
     ["TS 包长", file.packetSize + " B", count(file.packetCount) + " 包"],
   ];
   return <>

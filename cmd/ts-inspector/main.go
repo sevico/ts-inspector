@@ -39,6 +39,8 @@ func run(ctx context.Context, args []string, output io.Writer) error {
 		return analyzeCommand(ctx, args[1:], output)
 	case "packet":
 		return packetCommand(args[1:], output)
+	case "timestamps":
+		return timestampsCommand(ctx, args[1:], output)
 	default:
 		return fmt.Errorf("unknown command %q; see --help", args[0])
 	}
@@ -97,6 +99,30 @@ func packetCommand(args []string, output io.Writer) error {
 	return writeJSON(output, data)
 }
 
+func timestampsCommand(ctx context.Context, args []string, output io.Writer) error {
+	flags := flag.NewFlagSet("timestamps", flag.ContinueOnError)
+	flags.SetOutput(output)
+	segment := flags.Int("segment", 0, "one-based segment index from the JSON analysis")
+	if err := flags.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return err
+	}
+	if flags.NArg() != 1 || *segment < 1 {
+		return errors.New("usage: ts-inspector timestamps --segment N FILE.m3u8")
+	}
+	analysis, err := analyzer.Analyze(ctx, flags.Arg(0), analyzer.Options{SkipProbe: true})
+	if err != nil {
+		return err
+	}
+	timestamps, err := analysis.SegmentTimestamps(ctx, *segment)
+	if err != nil {
+		return err
+	}
+	return writeJSON(output, timestamps)
+}
+
 func writeJSON(output io.Writer, value any) error {
 	encoder := json.NewEncoder(output)
 	encoder.SetIndent("", "  ")
@@ -107,9 +133,32 @@ func writeSummary(output io.Writer, report analyzer.Report) {
 	file := report.File
 	fmt.Fprintf(output, "%s | MPEG-TS | %d bytes | %d packets (%d bytes each)\n",
 		file.Name, file.SizeBytes, file.PacketCount, file.PacketSize)
-	if file.DurationSeconds != nil {
+	if file.DurationSeconds != nil && file.AverageBitrate != nil {
 		fmt.Fprintf(output, "Duration %.3f s (%s estimate), average TS bitrate %.3f Mb/s\n",
 			*file.DurationSeconds, file.DurationSource, *file.AverageBitrate/1e6)
+	} else if file.DurationSeconds != nil {
+		fmt.Fprintf(output, "Duration %.3f s (%s estimate)\n", *file.DurationSeconds, file.DurationSource)
+	}
+	if report.Partial {
+		fmt.Fprintln(output, "Partial HLS analysis. See unavailable segments in the report.")
+	}
+	for _, segment := range report.Segments[:min(12, len(report.Segments))] {
+		label := "init"
+		if !segment.Initialization {
+			label = "media " + segment.MediaSequence
+		}
+		fmt.Fprintf(output, "  Segment %d (%s) %s  CC %d / TEI %d", segment.Index, label, segment.Name,
+			segment.ContinuityErrors, segment.TransportErrors)
+		if segment.Boundary != nil {
+			fmt.Fprintf(output, "  boundary %s", segment.Boundary.Status)
+		}
+		if segment.Error != "" {
+			fmt.Fprintf(output, "  %s", segment.Error)
+		}
+		fmt.Fprintln(output)
+	}
+	if len(report.Segments) > 12 {
+		fmt.Fprintln(output, "Use --json for the complete HLS segment list.")
 	}
 	fmt.Fprintf(output, "%d programs, %d streams, %d observed PIDs, %d events | native codec parameters %s\n",
 		len(report.Programs), len(report.Streams), len(report.PIDs), report.EventCount, report.Probe.State)
@@ -164,4 +213,5 @@ func writeUsage(output io.Writer) {
 	fmt.Fprintln(output, "TS Inspector "+analyzer.Version+" — local MPEG-TS diagnostics")
 	fmt.Fprintln(output, "  ts-inspector analyze [--json] [--no-probe] FILE")
 	fmt.Fprintln(output, "  ts-inspector packet --offset N FILE")
+	fmt.Fprintln(output, "  ts-inspector timestamps --segment N FILE.m3u8")
 }

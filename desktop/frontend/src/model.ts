@@ -10,6 +10,7 @@ export interface Report {
   timeline: Timeline;
   timestamps: TimestampReport;
   segments?: SegmentInfo[];
+  partial?: boolean;
   eventCount: number;
   eventCounts: Record<string, number>;
   events: Diagnostic[];
@@ -94,6 +95,34 @@ export interface SegmentInfo {
   length: number;
   discontinuity?: boolean;
   initialization?: boolean;
+  mediaSequence?: string;
+  declaredDurationSeconds?: number;
+  error?: string;
+  eventCount?: number;
+  continuityErrors?: number;
+  transportErrors?: number;
+  tracks?: Record<string, SegmentTrack>;
+  boundary?: {
+    previousSegment: number;
+    status: "unknown" | "continuous" | "declared" | "suspected" | "unavailable";
+    dts?: Array<{ pid: number; deltaTicks: number; previousOffset: number; offset: number; issue?: string }>;
+  };
+}
+
+interface SegmentClock {
+  ticks: number;
+  offset: number;
+  packetIndex: number;
+}
+
+export interface SegmentTrack {
+  kind: string;
+  ptsCount: number;
+  dtsCount: number;
+  firstPts: SegmentClock;
+  lastPts: SegmentClock;
+  firstDts?: SegmentClock;
+  lastDts?: SegmentClock;
 }
 
 export interface TimestampReport {

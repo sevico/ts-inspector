@@ -95,10 +95,25 @@ func TestLocalHLSDeclaredBreakAndSourceCoordinates(t *testing.T) {
 		report.Timestamps.Epochs[1].Reason != "hls_discontinuity" || report.File.DurationSource != "hls" {
 		t.Fatalf("playlist accounting: %+v, epochs: %+v", report.EventCounts, report.Timestamps.Epochs)
 	}
+	secondSegment := report.Segments[1]
+	if secondSegment.MediaSequence != "1" || *secondSegment.DeclaredDuration != 1 ||
+		secondSegment.Boundary.Status != "declared" || len(secondSegment.Boundary.DTS) != 0 ||
+		secondSegment.Tracks[0x100].LastDTS.Ticks != 900000 {
+		t.Fatalf("wrong second segment summary: %+v", secondSegment)
+	}
 	second, err := result.InspectTimestamp(0x100, 2)
 	if err != nil || second.Selected.Source == nil || second.Selected.Source.Segment != 2 ||
 		second.Selected.Source.Offset != 7*PacketSize || !result.IsSource(path) {
 		t.Fatalf("wrong source mapping: %+v, %v", second, err)
+	}
+	detail, err := result.SegmentTimestamps(context.Background(), 2)
+	if err != nil || len(detail.Tracks) != 2 || detail.Tracks[0].PTSCount != 2 {
+		t.Fatalf("could not read the selected segment: %+v, %v", detail, err)
+	}
+	firstPoint := detail.Tracks[0].Points[0]
+	if firstPoint.Offset != second.Selected.Offset || firstPoint.Source.Offset != second.Selected.Source.Offset ||
+		firstPoint.PacketIndex != 7 {
+		t.Fatalf("focused timeline changed the source coordinates: %+v", firstPoint)
 	}
 
 	playlist = strings.ReplaceAll(playlist, "sample.ts", "https://example.org/sample.ts")

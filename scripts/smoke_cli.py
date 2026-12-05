@@ -60,9 +60,28 @@ def smoke(executable: Path, samples: Path, version: str) -> None:
         evidence = run("packet", "--offset", str(last["offset"]), playlist)
         assert evidence["selected"]["source"] == last["source"]
         assert evidence["selected"]["pid"] == 0x100
+        first_segment, second_segment = report["segments"]
+        assert first_segment["mediaSequence"] == "0"
+        assert second_segment["declaredDurationSeconds"] == 6
+        assert second_segment["boundary"]["status"] == "declared"
+        assert second_segment["tracks"]["256"]["lastDts"]["ticks"] == last["dts"]
+        detail = run("timestamps", "--segment", "2", playlist)
+        assert detail["tracks"][0]["ptsCount"] == 150
+        assert detail["tracks"][0]["points"][-1]["source"] == last["source"]
+
+        partial_path = Path(scratch) / "missing.m3u8"
+        partial_path.write_text(
+            "#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:6,\n"
+            f"{transport.name}\n#EXTINF:6,\nmissing-segment.ts\n",
+            encoding="utf-8",
+        )
+        partial = analyze(partial_path)
+        assert partial["partial"] and partial["timestamps"]["tracks"][0]["ptsCount"] == 150
+        assert partial["segments"][1]["error"] and partial["events"][0]["source"]["segment"] == 2
+
         skipped = run("analyze", "--json", "--no-probe", playlist)
         assert skipped["probe"] == {"state": "disabled", "source": "native"}
-        for key in ("file", "programs", "timeline", "timestamps", "events", "eventCounts"):
+        for key in ("file", "programs", "timeline", "timestamps", "segments", "events", "eventCounts"):
             assert report[key] == skipped[key], key
 
         diagnostic = samples / "segment_diagnostic.ts"

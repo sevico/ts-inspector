@@ -64,6 +64,7 @@ const eventLabels: Record<string, [string, string?]> = {
   dts_regression: ["DTS 回退 · 待确认", "处理正常回绕后，同一 PID 的解码时间戳向后跳变。"],
   dts_gap: ["DTS 间隔过大 · 待确认", "相邻已记录的 DTS 间隔超过当前参考值。"],
   hls_discontinuity: ["HLS 声明的断点", "本地清单为该切片标注了 EXT-X-DISCONTINUITY。"],
+  hls_segment_unavailable: ["切片不可用"],
   pes_discontinuity: ["TS 声明的断点", "TS 包中的不连续标记开启了新的时间戳区间。"],
 };
 

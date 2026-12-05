@@ -3,18 +3,22 @@ import { desktop, messageOf } from "./bridge";
 import { EvidencePanel } from "./Evidence";
 import { count, detailOf, fileSize, hex, pidText, spacedHex, timecode, titleOf } from "./format";
 import { Icon } from "./Icon";
-import type { EventEntry, Evidence, Progress, Report } from "./model";
+import type { EventEntry, Evidence, Progress, Report, TimestampReport } from "./model";
+import { Segments } from "./Segments";
 import { Sidebar, Summary } from "./Summary";
 import { Timeline } from "./Timeline";
 import { TimestampTimeline, type TimestampSelection } from "./TimestampTimeline";
 
 const pageSize = 8;
+type View = "bitrate" | "timestamps" | "segments";
 
 export function App() {
   const [report, setReport] = useState<Report | null>(null);
   const [pid, setPID] = useState<number | null>(null);
   const [selected, setSelected] = useState<number | null>(null);
-  const [view, setView] = useState<"bitrate" | "timestamps">("bitrate");
+  const [view, setView] = useState<View>("bitrate");
+  const [segmentIndex, setSegmentIndex] = useState<number | null>(null);
+  const [segmentDetail, setSegmentDetail] = useState<{ index: number; timestamps?: TimestampReport; error?: string }>();
   const [timestamp, setTimestamp] = useState<TimestampSelection | null>(null);
   const [pendingPath, setPendingPath] = useState("");
   const [progress, setProgress] = useState<Progress | null>(null);
@@ -43,7 +47,9 @@ export function App() {
       const next = await desktop().Analyze(path);
       setReport(next);
       setPID(null);
-      setView("bitrate");
+      setView(next.segments?.length ? "segments" : "bitrate");
+      setSegmentIndex(null);
+      setSegmentDetail(undefined);
       setTimestamp(null);
       const withOffset = next.events.findIndex(event => event.offset !== undefined);
       setSelected(next.events.length ? Math.max(0, withOffset) : null);
@@ -97,15 +103,34 @@ export function App() {
     };
   }, [load, open, showNotice]);
 
-  const entries = useMemo(() => report?.events.map((event, index) => ({ index, event }))
-    .filter(({ event }) => pid === null || event.pid === undefined || event.pid === pid) ?? [], [report, pid]);
+  const chosenSegment = report?.segments?.find(row => row.index === segmentIndex);
+  const segment = view === "segments" ? chosenSegment : undefined;
+  const segmentName = segment && (segment.initialization ? "初始化段" : "切片 #" + (segment.mediaSequence ?? segment.index));
+  const detail = segmentDetail?.index === segment?.index ? segmentDetail : undefined;
+  useEffect(() => {
+    setSegmentDetail(undefined);
+    if (!segment || segment.error || segment.initialization || pendingPath) return;
+    let current = true;
+    void desktop().SegmentTimestamps(segment.index).then(timestamps => {
+      if (current) setSegmentDetail({ index: segment.index, timestamps });
+    }).catch(err => {
+      if (current) setSegmentDetail({ index: segment.index, error: messageOf(err) });
+    });
+    return () => { current = false; };
+  }, [segment, pendingPath]);
+
+  const scope = useMemo(() => (report?.events ?? []).map((event, index) => ({ index, event }))
+    .filter(({ event }) => !segment || event.source?.segment === segment.index), [report, segment]);
+  const entries = useMemo(() => scope.filter(({ event }) =>
+    pid === null || event.pid === undefined || event.pid === pid), [scope, pid]);
   const active = selected === null ? undefined : report?.events[selected];
   useEffect(() => {
     let current = true;
     setEvidence(undefined);
     setEvidenceError("");
     setEvidenceLoading(false);
-    const request = timestamp ? desktop().InspectTimestamp(timestamp.pid, timestamp.index) :
+    const request = timestamp ? (segment ? desktop().InspectOffset(timestamp.point.offset) :
+      desktop().InspectTimestamp(timestamp.pid, timestamp.index)) :
       active?.offset !== undefined && selected !== null ? desktop().InspectEvent(selected) : null;
     if (request) {
       setEvidenceLoading(true);
@@ -118,26 +143,41 @@ export function App() {
       });
     }
     return () => { current = false; };
-  }, [report, selected, active, timestamp]);
+  }, [report, selected, active, timestamp, segment]);
 
   const selectPID = (next: number | null) => {
     setPID(next);
     if (timestamp && (next === null || timestamp.pid === next)) return;
     setTimestamp(null);
     if (active && (next === null || active.pid === undefined || active.pid === next)) return;
-    const index = report?.events.findIndex(event => next === null || event.pid === next || event.pid === undefined) ?? -1;
-    setSelected(index >= 0 ? index : null);
+    const entry = scope.find(({ event }) => next === null || event.pid === next || event.pid === undefined);
+    setSelected(entry?.index ?? null);
   };
 
   function selectEvent(index: number) {
     setTimestamp(null);
     setSelected(index);
-    if (report?.events[index]?.timestamp) setView("timestamps");
+    if (view !== "segments" && report?.events[index]?.timestamp) setView("timestamps");
   }
 
   function selectTimestamp(point: TimestampSelection) {
     setSelected(null);
     setTimestamp(point);
+  }
+
+  function selectView(next: View) {
+    if (next === view) return;
+    setView(next);
+    setTimestamp(null);
+    setSelected(null);
+  }
+
+  function selectSegment(next: number | null) {
+    setSegmentIndex(next);
+    setTimestamp(null);
+    const entry = report?.events.findIndex(event => (next === null || event.source?.segment === next) &&
+      (pid === null || event.pid === undefined || event.pid === pid)) ?? -1;
+    setSelected(entry < 0 ? null : entry);
   }
 
   async function exportReport() {
@@ -224,15 +264,24 @@ export function App() {
           {report && <>
             <Summary report={report} />
             <div className="analysis-switch" role="group" aria-label="分析视图">
-              <button type="button" aria-pressed={view === "bitrate"} onClick={() => setView("bitrate")}>码率与包</button>
-              <button type="button" aria-pressed={view === "timestamps"} onClick={() => setView("timestamps")}>PTS / DTS</button>
+              <button type="button" aria-pressed={view === "bitrate"} onClick={() => selectView("bitrate")}>码率与包</button>
+              <button type="button" aria-pressed={view === "timestamps"} onClick={() => selectView("timestamps")}>PTS / DTS</button>
+              {!!report.segments?.length && <button type="button" aria-pressed={view === "segments"} onClick={() => selectView("segments")}>HLS 切片</button>}
             </div>
-            {view === "bitrate" ? <Timeline timeline={report.timeline} pid={pid} events={entries} selected={selected} onEvent={selectEvent} />
-              : <TimestampTimeline timestamps={report.timestamps} segments={report.segments} size={report.file.sizeBytes}
-                pid={pid} selected={timestamp} onSelect={selectTimestamp} focusOffset={active?.offset} />}
+            {view === "bitrate" && <Timeline timeline={report.timeline} pid={pid} events={entries} selected={selected} onEvent={selectEvent} />}
+            {view === "timestamps" && <TimestampTimeline timestamps={report.timestamps} segments={report.segments}
+              size={report.file.sizeBytes} highlightedSegment={chosenSegment}
+              pid={pid} selected={timestamp} onSelect={selectTimestamp} focusOffset={active?.offset} />}
+            {view === "segments" && report.segments && <Segments key={report.file.name} segments={report.segments}
+              selected={segment} pid={pid} onSelect={selectSegment} />}
+            {segment && !segment.error && !segment.initialization && (detail?.timestamps
+              ? <TimestampTimeline key={segment.index} timestamps={detail.timestamps} startOffset={segment.startOffset}
+                size={segment.length} pid={pid} selected={timestamp} onSelect={selectTimestamp} focusOffset={active?.offset} />
+              : <div className="panel segment-load" role={detail?.error ? "alert" : "status"}>{detail?.error ?? "正在读取切片时间戳"}</div>)}
             <div className="investigation">
-              <EventList key={report.file.name + ":" + (pid ?? "all")} entries={entries} total={report.eventCount}
-                stored={report.events.length} selected={selected} onSelect={selectEvent} pid={pid} />
+              <EventList key={[report.file.name, pid, segment?.index].join(":")} entries={entries}
+                total={segment ? segment.eventCount ?? scope.length : report.eventCount} stored={scope.length}
+                selected={selected} onSelect={selectEvent} pid={pid} segmentName={segmentName} />
               <EvidencePanel key={timestamp ? timestamp.pid + ":" + timestamp.index : selected ?? "none"}
                 event={active} timestamp={timestamp} evidence={evidence} loading={evidenceLoading}
                 error={evidenceError} onCopy={() => void copyEvidence()} />
@@ -248,9 +297,9 @@ export function App() {
   );
 }
 
-function EventList({ entries, total, stored, selected, onSelect, pid }: {
+function EventList({ entries, total, stored, selected, onSelect, pid, segmentName }: {
   entries: EventEntry[]; total: number; stored: number; selected: number | null;
-  onSelect: (index: number) => void; pid: number | null;
+  onSelect: (index: number) => void; pid: number | null; segmentName?: string;
 }) {
   const [page, setPage] = useState(0);
   const selectedPosition = entries.findIndex(entry => entry.index === selected);
@@ -264,7 +313,7 @@ function EventList({ entries, total, stored, selected, onSelect, pid }: {
     <section className="panel events-panel" aria-labelledby="events-title">
       <div className="panel-heading">
         <div><h2 id="events-title">异常与观察</h2>
-          <p>{pid === null ? "全部已扫描 PID" : "PID " + pidText(pid)}</p></div>
+          <p>{segmentName && segmentName + " · "}{pid === null ? "全部已扫描 PID" : "PID " + pidText(pid)}</p></div>
         <span className="event-count mono">{count(pid === null ? total : entries.length)}</span>
       </div>
       {total > stored && <div className="event-limit">定位列表记录了 {count(stored)} 项，全量计数可在 JSON 中查看。</div>}
@@ -273,7 +322,7 @@ function EventList({ entries, total, stored, selected, onSelect, pid }: {
         <div className="event-list" aria-label="可定位的诊断事件">
           {visible.map(({ index, event }) => {
             const location = event.timeSeconds !== undefined ? timecode(event.timeSeconds)
-              : event.offset !== undefined ? hex(event.offset) : "全文件";
+              : event.offset !== undefined ? hex(event.offset) : event.source ? "切片 #" + event.source.segment : "全文件";
             return <button type="button" key={index} className="event-row" aria-pressed={index === selected} onClick={() => onSelect(index)}>
               <span className="mono event-position">{location}</span>
               <span className="event-name"><span className="event-dot" data-level={event.level} />{titleOf(event)}</span>

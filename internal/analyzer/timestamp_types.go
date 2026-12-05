@@ -59,13 +59,51 @@ type TimestampEvidence struct {
 }
 
 type SegmentInfo struct {
-	Index          int    `json:"index"`
-	Name           string `json:"name"`
-	StartOffset    int64  `json:"startOffset"`
-	SourceOffset   int64  `json:"sourceOffset"`
-	Length         int64  `json:"length"`
-	Discontinuity  bool   `json:"discontinuity,omitempty"`
-	Initialization bool   `json:"initialization,omitempty"`
+	Index            int                      `json:"index"`
+	Name             string                   `json:"name"`
+	StartOffset      int64                    `json:"startOffset"`
+	SourceOffset     int64                    `json:"sourceOffset"`
+	Length           int64                    `json:"length"`
+	Discontinuity    bool                     `json:"discontinuity,omitempty"`
+	Initialization   bool                     `json:"initialization,omitempty"`
+	MediaSequence    string                   `json:"mediaSequence,omitempty"`
+	DeclaredDuration *float64                 `json:"declaredDurationSeconds,omitempty"`
+	Error            string                   `json:"error,omitempty"`
+	EventCount       int64                    `json:"eventCount"`
+	ContinuityErrors int64                    `json:"continuityErrors"`
+	TransportErrors  int64                    `json:"transportErrors"`
+	Tracks           map[uint16]*SegmentTrack `json:"tracks,omitempty"`
+	Boundary         *SegmentBoundary         `json:"boundary,omitempty"`
+}
+
+type SegmentClock struct {
+	Ticks       int64 `json:"ticks"`
+	Offset      int64 `json:"offset"`
+	PacketIndex int64 `json:"packetIndex"`
+}
+
+type SegmentTrack struct {
+	Kind     string        `json:"kind"`
+	PTSCount int64         `json:"ptsCount"`
+	DTSCount int64         `json:"dtsCount"`
+	FirstPTS SegmentClock  `json:"firstPts"`
+	LastPTS  SegmentClock  `json:"lastPts"`
+	FirstDTS *SegmentClock `json:"firstDts,omitempty"`
+	LastDTS  *SegmentClock `json:"lastDts,omitempty"`
+}
+
+type SegmentBoundary struct {
+	PreviousSegment int          `json:"previousSegment"`
+	Status          string       `json:"status"`
+	DTS             []SegmentDTS `json:"dts,omitempty"`
+}
+
+type SegmentDTS struct {
+	PID            uint16 `json:"pid"`
+	DeltaTicks     int64  `json:"deltaTicks"`
+	PreviousOffset int64  `json:"previousOffset"`
+	Offset         int64  `json:"offset"`
+	Issue          string `json:"issue,omitempty"`
 }
 
 type PacketSource struct {

@@ -13,6 +13,8 @@ interface Props {
   timestamps: TimestampReport;
   segments?: SegmentInfo[];
   size: number;
+  startOffset?: number;
+  highlightedSegment?: SegmentInfo;
   pid: number | null;
   selected: TimestampSelection | null;
   onSelect: (selection: TimestampSelection) => void;
@@ -37,7 +39,7 @@ function nearestPoint(points: TimestampPoint[], offset: number) {
   return offset - points[right - 1].offset <= points[right].offset - offset ? right - 1 : right;
 }
 
-export function TimestampTimeline({ timestamps, segments, size, pid, selected, onSelect, focusOffset }: Props) {
+export function TimestampTimeline({ timestamps, segments, size, startOffset, highlightedSegment, pid, selected, onSelect, focusOffset }: Props) {
   const surface = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(720);
   useEffect(() => {
@@ -49,7 +51,8 @@ export function TimestampTimeline({ timestamps, segments, size, pid, selected, o
   const tracks = useMemo(() => timestamps.tracks.filter(track => pid === null || track.pid === pid), [timestamps, pid]);
   const pairs = timestamps.avOffsets.filter(row => pid === null || row.videoPid === pid || row.audioPid === pid);
   const scaleRight = Math.max(xLeft + 20, width - 33);
-  const x = (offset: number) => xLeft + (scaleRight - xLeft) * offset / Math.max(1, size);
+  const start = startOffset ?? 0;
+  const x = (offset: number) => xLeft + (scaleRight - xLeft) * (offset - start) / Math.max(1, size);
   const values = tracks.flatMap(track => track.points.flatMap(point =>
     point.relativeDts === undefined ? [point.relativePts] : [point.relativePts, point.relativeDts]));
   const lowest = values.reduce((minimum, value) => Math.min(minimum, value), 0);
@@ -64,29 +67,33 @@ export function TimestampTimeline({ timestamps, segments, size, pid, selected, o
   const lastTick = Math.round(ceiling / step);
   const yTicks = Array.from({ length: lastTick - firstTick + 1 }, (_, index) => (firstTick + index) * step);
   const divisions = width > 650 ? 5 : 3;
-  const xTicks = Array.from({ length: divisions + 1 }, (_, i) => Math.round(i * size / divisions));
+  const xTicks = Array.from({ length: divisions + 1 }, (_, i) => start + Math.round(i * size / divisions));
 
   const marks = new Map<number, { offset: number; break: boolean; label: string }>();
   const mark = (offset: number, isBreak: boolean, label: string) => {
-    if (offset <= 0 || offset >= size) return;
+    if (offset <= start || offset >= start + size) return;
     const column = Math.round(x(offset));
     if (isBreak || !marks.has(column)) marks.set(column, { offset, break: isBreak, label });
   };
   for (const segment of segments ?? []) {
-    if (!segment.initialization) mark(segment.startOffset, Boolean(segment.discontinuity), segment.name);
+    if (!segment.initialization && !segment.error) mark(segment.startOffset, Boolean(segment.discontinuity), segment.name);
   }
   for (const epoch of timestamps.epochs) {
     if (epoch.reason !== "initial") mark(epoch.startOffset, true, epoch.reason === "suspected_reset" ? "疑似重置" : "时钟断点");
   }
   const positions = [...marks.values()];
-  const selectedOffset = selected?.point.offset ?? focusOffset;
+  const highlight = highlightedSegment && !highlightedSegment.error && highlightedSegment.length > 0
+    ? { x: x(highlightedSegment.startOffset), width: x(highlightedSegment.startOffset + highlightedSegment.length) - x(highlightedSegment.startOffset) }
+    : undefined;
+  const focused = selected?.point.offset ?? focusOffset;
+  const selectedOffset = focused !== undefined && focused >= start && focused < start + size ? focused : undefined;
 
   return (
     <section className="panel timestamp-panel" aria-labelledby="timestamp-title">
       <div className="panel-heading timestamp-heading">
         <div>
-          <h2 id="timestamp-title">PTS / DTS 时间戳</h2>
-          <p>横轴为字节偏移 · 纵轴为各时钟区间的相对秒数</p>
+          <h2 id="timestamp-title">{startOffset === undefined ? "PTS / DTS 时间戳" : "切片 PTS / DTS"}</h2>
+          <p>{startOffset === undefined ? "横轴为字节偏移" : "横轴为相对切片起点的字节位置"} · 纵轴为各时钟区间的相对秒数</p>
         </div>
         <div className="timestamp-legend" aria-label="轨迹图例">
           <span><i className="timestamp-legend-pts" />PTS</span>
@@ -96,12 +103,12 @@ export function TimestampTimeline({ timestamps, segments, size, pid, selected, o
       </div>
       <div ref={surface} className="timestamp-surface">
         {tracks.length ? <>
-          {tracks.map(track => <TrackChart key={track.pid} track={track} width={width} size={size} x={x} y={y}
-            scaleRight={scaleRight} yTicks={yTicks} xTicks={xTicks} positions={positions}
+          {tracks.map(track => <TrackChart key={track.pid} track={track} width={width} size={size} start={start} x={x} y={y}
+            scaleRight={scaleRight} yTicks={yTicks} xTicks={xTicks} positions={positions} highlight={highlight}
             clockHz={timestamps.clockHz} selected={selected} selectedOffset={selectedOffset} onSelect={onSelect} />)}
           <svg className="timestamp-axis" viewBox={"0 0 " + width + " 20"} height={20} aria-hidden="true">
             {xTicks.map(offset => <text key={offset} className="chart-label" x={x(offset)} y="14" textAnchor="middle">
-              {fileSize(offset)}
+              {fileSize(offset - start)}
             </text>)}
           </svg>
         </> : <div className="panel-placeholder"><Icon name="crosshair" size={22} />当前范围未读到 PES 时间戳</div>}
@@ -123,16 +130,18 @@ export function TimestampTimeline({ timestamps, segments, size, pid, selected, o
 
 type Mark = { offset: number; break: boolean; label: string };
 
-function TrackChart({ track, width, size, x, y, scaleRight, yTicks, xTicks, positions, clockHz, selected, selectedOffset, onSelect }: {
+function TrackChart({ track, width, size, start, x, y, scaleRight, yTicks, xTicks, positions, highlight, clockHz, selected, selectedOffset, onSelect }: {
   track: TimestampTrack;
   width: number;
   size: number;
+  start: number;
   x: (offset: number) => number;
   y: (ticks: number) => number;
   scaleRight: number;
   yTicks: number[];
   xTicks: number[];
   positions: Mark[];
+  highlight?: { x: number; width: number };
   clockHz: number;
   selected: TimestampSelection | null;
   selectedOffset?: number;
@@ -158,7 +167,7 @@ function TrackChart({ track, width, size, x, y, scaleRight, yTicks, xTicks, posi
   const pointForPointer = (clientX: number, element: HTMLButtonElement) => {
     const coordinate = clientX - element.getBoundingClientRect().left;
     const percentage = Math.min(1, Math.max(0, (coordinate - xLeft) / Math.max(1, scaleRight - xLeft)));
-    return nearestPoint(track.points, percentage * size);
+    return nearestPoint(track.points, start + percentage * size);
   };
   const hoverPoint = hovered === null ? undefined : track.points[hovered];
   return (
@@ -184,6 +193,8 @@ function TrackChart({ track, width, size, x, y, scaleRight, yTicks, xTicks, posi
           choose(index);
         }}>
         <svg className="timestamp-svg" height={plotHeight} viewBox={"0 0 " + width + " " + plotHeight} aria-hidden="true">
+          {highlight && <rect className="timestamp-highlight" x={highlight.x} y={plotTop}
+            width={Math.max(1, highlight.width)} height={plotBottom - plotTop} />}
           {yTicks.map(ticks => <g key={ticks}>
             <line className="chart-grid" x1={xLeft} x2={scaleRight} y1={y(ticks)} y2={y(ticks)} />
             <text className="chart-label" x={xLeft - 8} y={y(ticks) + 4} textAnchor="end">

@@ -275,6 +275,7 @@ func (s *scanner) observeTimestamp(pid uint16, group int, kind string, where loc
 		epoch.starts[pid] = timestampStart{point, kind}
 	}
 	track.store(point)
+	s.recordSegmentTimestamp(pid, kind, point)
 }
 
 func (s *scanner) compareDTS(pid uint16, where location, track *timestampTrackState, current *TimestampPoint) {
@@ -308,6 +309,7 @@ func (s *scanner) compareDTS(pid uint16, where location, track *timestampTrackSt
 		}
 		track.intervals = append(track.intervals, delta)
 	}
+	s.recordSegmentBoundary(pid, previous.Offset, current.Offset, delta, code, track.afterMissingDTS)
 	if code == "" {
 		return
 	}

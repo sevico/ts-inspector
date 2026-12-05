@@ -1,5 +1,10 @@
 # 发布与验证
 
+## v0.4.1
+
+- 新增 macOS Universal 桌面 ZIP，包含支持 Apple Silicon 和 Intel 的 `.app`、CLI 和样片。系统要求为 macOS 13 及以上。
+- 标签构建将 Windows x64、Linux x64 和 macOS 桌面包合入同一份发布产物和校验清单。
+
 ## v0.4.0
 
 - 新增 Linux x64 桌面发行包，包含桌面程序、CLI 和样片。
@@ -37,12 +42,23 @@ python3 scripts/release.py build-linux ../ts-inspector-linux
 python3 scripts/release.py verify-linux ../ts-inspector-linux
 ```
 
-## GitHub Actions 构建
-
-在 GitHub Actions 中运行 **Build release from tag**，填写与源码版本一致的 Git 标签。下载 Windows 与 CLI 构建产物和 Linux 桌面构建产物。合并命令校验两个产物的源码提交和版本，并生成覆盖四个发行包的构建记录与校验清单。
+在 macOS 13 及以上安装 Xcode Command Line Tools，使用同一源码提交、Go 1.27.4、Wails CLI v2.14.0、Python 3.13 和 Node.js 24.4.1 构建通用桌面包。
 
 ```sh
-python3 scripts/release.py assemble ./windows-artifact ./linux-artifact ./release
+python3 scripts/release.py build-macos ../ts-inspector-macos
+python3 scripts/release.py verify-macos ../ts-inspector-macos
+```
+
+脚本解压 ZIP，校验应用和 CLI 的两个架构与临时签名，并运行随包 CLI 样片验收。公开包的签名方式记录在 `BUILD-INFO.json` 中。
+
+## GitHub Actions 构建
+
+在 GitHub Actions 中运行 **Build release from tag**，填写与源码版本一致的 Git 标签。下载 `TS-Inspector-<tag>-all-platforms`，其中包含三个桌面包、CLI 包、源码包、`BUILD-INFO.json` 和 `SHA256SUMS.txt`。校验后可将这些文件一起上传到该标签的 GitHub Release。
+
+从各平台构建产物手动合并时，脚本校验三端的源码提交和版本。
+
+```sh
+python3 scripts/release.py assemble ./windows-artifact ./linux-artifact ./release --macos ./macos-artifact
 python3 scripts/release.py verify ./release
 ```
 

@@ -7,7 +7,7 @@ on:
       tag:
         description: Version tag to build
         required: true
-        default: v0.4.0
+        default: v0.4.1
         type: string
 
 permissions:
@@ -116,6 +116,81 @@ jobs:
         with:
           name: TS-Inspector-${{ inputs.tag }}-linux-desktop
           path: ${{ runner.temp }}/ts-inspector-linux
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  macos-desktop:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: "1.27.4"
+          cache-dependency-path: |
+            go.sum
+            desktop/go.sum
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24.4.1"
+          cache: npm
+          cache-dependency-path: desktop/frontend/package-lock.json
+      - name: Install the pinned Wails CLI
+        run: |
+          go install github.com/wailsapp/wails/v2/cmd/wails@v2.14.0
+          printf '%s/bin\n' "$(go env GOPATH)" >> "$GITHUB_PATH"
+      - name: Build and verify macOS universal desktop archive
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          version=$(node -p 'require("./desktop/frontend/package.json").version')
+          test "v$version" = "$RELEASE_TAG"
+          directory="$RUNNER_TEMP/ts-inspector-macos"
+          python scripts/release.py build-macos "$directory"
+          python scripts/release.py verify-macos "$directory"
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: TS-Inspector-${{ inputs.tag }}-macos-desktop
+          path: ${{ runner.temp }}/ts-inspector-macos
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  assemble:
+    needs: [package, linux-desktop, macos-desktop]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          pattern: TS-Inspector-${{ inputs.tag }}-*
+          path: ${{ runner.temp }}/ts-inspector-artifacts
+      - name: Assemble and verify all release archives
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          builds="$RUNNER_TEMP/ts-inspector-artifacts/TS-Inspector-$RELEASE_TAG"
+          directory="$RUNNER_TEMP/ts-inspector-assembled"
+          python scripts/release.py assemble "${builds}-release" "${builds}-linux-desktop" "$directory" \
+            --macos "${builds}-macos-desktop"
+          python scripts/release.py verify "$directory"
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: TS-Inspector-${{ inputs.tag }}-all-platforms
+          path: ${{ runner.temp }}/ts-inspector-assembled
           if-no-files-found: error
           compression-level: 0
           retention-days: 7

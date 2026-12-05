@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import plistlib
 import re
 import shutil
 import subprocess
@@ -23,6 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]
 GO = "go1.27.4"
 WAILS = "v2.14.0"
 GOVULNCHECK = "v1.10.0"
+MACOS_MIN_VERSION = "13.0"
 TARGETS = (("linux", "amd64"), ("linux", "arm64"), ("darwin", "amd64"), ("darwin", "arm64"))
 ENV = dict(os.environ, GOTOOLCHAIN=GO, GOWORK="off", GOTELEMETRY="off")
 SDK_LICENSE = "desktop/third_party/go-webview2/LICENSE-WebView2-SDK.txt"
@@ -257,12 +259,13 @@ def verify_candidate(directory):
                 magic = file.read(4)
             expected_magic = b"\x7fELF" if platform == "linux" else b"\xcf\xfa\xed\xfe"
             require(magic == expected_magic, f"Wrong executable format for {platform}/{arch}")
-    if "linuxDesktop" in info:
-        linux = info["linuxDesktop"]
-        require((linux["version"], linux["sourceCommit"]) == (info["version"], info["sourceCommit"]),
-                "Linux desktop source or version differs from the release")
-        require(names.get(linux["archive"]) == linux["archiveSHA256"], "Missing Linux desktop checksum")
-        verify_linux_archive(directory, linux)
+    for key, verify in (("linuxDesktop", verify_linux_archive), ("macosDesktop", verify_macos_archive)):
+        if key in info:
+            desktop = info[key]
+            require((desktop["version"], desktop["sourceCommit"]) == (info["version"], info["sourceCommit"]),
+                    f"{key} source or version differs from the release")
+            require(names.get(desktop["archive"]) == desktop["archiveSHA256"], f"Missing {key} checksum")
+            verify(directory, desktop)
     print(f"Verified {info['version']} archives and hashes against source {info['sourceCommit']}", flush=True)
     return info
 
@@ -339,18 +342,124 @@ def verify_linux_candidate(directory):
     return info
 
 
-def assemble_release(windows_directory, linux_directory, output):
+def build_macos_candidate(output):
+    require(platform.system() == "Darwin", "The macOS desktop package must be built on macOS")
+    commit, _ = release_inputs(output)
+    with TemporaryDirectory(prefix="ts-macos-release-", dir=ROOT.parent) as temp:
+        stage = Path(temp)
+        _, project, version = stage_source(stage, commit)
+        desktop = project / "desktop"
+        run("go", "test", "./...", cwd=project)
+        run("wails", "build", "-nocolour", "-trimpath", "-platform", "darwin/universal", cwd=desktop,
+            env=dict(ENV, MACOSX_DEPLOYMENT_TARGET=MACOS_MIN_VERSION,
+                     CGO_LDFLAGS=f"-mmacosx-version-min={MACOS_MIN_VERSION}"))
+        run("go", "test", "./...", cwd=desktop)
+
+        prefix = f"TS-Inspector-v{version}-macOS-universal"
+        contents = stage / prefix
+        contents.mkdir()
+        app = contents / "TS Inspector.app"
+        shutil.move(desktop / "build" / "bin" / app.name, app)
+        executable = app / "Contents" / "MacOS" / "TS Inspector"
+        plist = app / "Contents" / "Info.plist"
+        metadata = plistlib.loads(plist.read_bytes(), fmt=plistlib.FMT_XML)
+        metadata["LSMinimumSystemVersion"] = MACOS_MIN_VERSION
+        plist.write_bytes(plistlib.dumps(metadata))
+        run("codesign", "--force", "--sign", "-", app)
+
+        cli = contents / "ts-inspector"
+        slices = []
+        for arch in ("amd64", "arm64"):
+            binary = stage / f"ts-inspector-{arch}"
+            run("go", "build", "-trimpath", "-buildvcs=false", "-o", binary, "./cmd/ts-inspector", cwd=project,
+                env=dict(ENV, CGO_ENABLED="0", GOOS="darwin", GOARCH=arch))
+            slices.append(binary)
+        run("lipo", "-create", "-output", cli, *slices)
+        run("codesign", "--force", "--sign", "-", cli)
+
+        for name in ("README.md", "RELEASE.md", "LICENSE"):
+            shutil.copyfile(project / name, contents / name)
+        (contents / "THIRD-PARTY-NOTICES.txt").write_bytes(third_party_notices(desktop, executable, include_web=True))
+        samples = contents / "samples"
+        samples.mkdir()
+        for name, data in sample_assets(project / "samples").items():
+            (samples / name).write_bytes(data)
+
+        files = stage / "artifacts"
+        files.mkdir()
+        package = files / f"{prefix}.zip"
+        run("ditto", "-c", "-k", "--keepParent", contents, package)
+        extracted = stage / "macos" / prefix
+        run("ditto", "-x", "-k", package, extracted.parent)
+        for binary in (extracted / executable.relative_to(contents), extracted / cli.name):
+            run("lipo", binary, "-verify_arch", "x86_64", "arm64")
+        run("codesign", "--verify", "--deep", "--strict", "--all-architectures", extracted / app.name)
+        run("codesign", "--verify", "--strict", "--all-architectures", extracted / cli.name)
+        smoke(extracted / cli.name, extracted / samples.name, version)
+
+        info = {
+            "version": version, "sourceCommit": commit, "platform": "darwin/universal",
+            "minimumMacOS": MACOS_MIN_VERSION, "signing": "ad-hoc",
+            "tools": {"go": GO, "wails": WAILS, "node": run("node", "--version", capture=True).strip()},
+            "archive": package.name, "archiveSHA256": digest(package),
+            "desktopSHA256": digest(executable), "cliSHA256": digest(cli),
+            "checks": {"goTests": "pass", "desktopGoTests": "pass", "universalBinaries": "pass",
+                       "codeSignVerification": "pass", "macosCLISmoke": "pass"},
+        }
+        (files / "MACOS-BUILD-INFO.json").write_text(json.dumps(info, indent=2) + "\n", encoding="utf-8")
+        verify_macos_candidate(files)
+        shutil.copytree(files, output)
+        print(f"macOS desktop {version} at {output}", flush=True)
+
+
+def verify_macos_archive(directory, info):
+    prefix = f"TS-Inspector-v{info['version']}-macOS-universal"
+    require(info["platform"] == "darwin/universal" and info["archive"] == f"{prefix}.zip",
+            "Unexpected macOS desktop target")
+    package = directory / info["archive"]
+    require(digest(package) == info["archiveSHA256"], "macOS desktop archive hash mismatch")
+    bundle = f"{prefix}/TS Inspector.app/Contents"
+    with zipfile.ZipFile(package) as archive:
+        require(archive.testzip() is None, "Corrupt macOS archive")
+        require(all(not MEDIA_DEPENDENCY.match(Path(name).name) for name in archive.namelist()),
+                "FFmpeg files in macOS desktop archive")
+        metadata = plistlib.loads(archive.read(f"{bundle}/Info.plist"))
+        require(metadata.get("CFBundleExecutable") == "TS Inspector" and
+                metadata.get("CFBundleShortVersionString") == info["version"] and
+                metadata.get("LSMinimumSystemVersion") == info["minimumMacOS"], "Invalid macOS bundle metadata")
+        for name, field in ((f"{bundle}/MacOS/TS Inspector", "desktopSHA256"),
+                            (f"{prefix}/ts-inspector", "cliSHA256")):
+            entry = archive.getinfo(name)
+            require(entry.external_attr >> 16 & 0o111, f"Invalid executable entry: {name}")
+            binary = archive.read(entry)
+            require(binary.startswith(b"\xca\xfe\xba\xbe"), f"Expected a universal Mach-O binary: {name}")
+            require(digest(binary) == info[field], f"macOS executable hash mismatch: {name}")
+
+
+def verify_macos_candidate(directory):
+    info = json.loads((directory / "MACOS-BUILD-INFO.json").read_text(encoding="utf-8"))
+    verify_macos_archive(directory, info)
+    print(f"Verified macOS desktop {info['version']} from source {info['sourceCommit']}", flush=True)
+    return info
+
+
+def assemble_release(windows_directory, linux_directory, output, macos_directory=None):
     require(not output.exists(), f"Output directory already exists: {output}")
     info = verify_candidate(windows_directory)
-    linux = verify_linux_candidate(linux_directory)
-    require((linux["version"], linux["sourceCommit"]) == (info["version"], info["sourceCommit"]),
-            "Windows and Linux artifacts must be built from the same source and version")
+    builds = [("linuxDesktop", linux_directory, verify_linux_candidate(linux_directory))]
+    if macos_directory is not None:
+        builds.append(("macosDesktop", macos_directory, verify_macos_candidate(macos_directory)))
+    for key, _, desktop in builds:
+        require((desktop["version"], desktop["sourceCommit"]) == (info["version"], info["sourceCommit"]),
+                f"{key} source or version differs from the Windows candidate")
     with TemporaryDirectory(prefix="ts-release-assembly-", dir=output.parent) as temp:
         staged = Path(temp) / "release"
         shutil.copytree(windows_directory, staged)
-        shutil.copyfile(linux_directory / linux["archive"], staged / linux["archive"])
-        info["artifacts"][linux["archive"]] = linux["archiveSHA256"]
-        info["linuxDesktop"] = linux
+        for key, directory, desktop in builds:
+            archive = desktop["archive"]
+            shutil.copyfile(directory / archive, staged / archive)
+            info["artifacts"][archive] = desktop["archiveSHA256"]
+            info[key] = desktop
         write_manifest(staged, info)
         verify_candidate(staged)
         staged.rename(output)
@@ -360,7 +469,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="action", required=True)
     for action, function in (("build", build_candidate), ("verify", verify_candidate),
-                             ("build-linux", build_linux_candidate), ("verify-linux", verify_linux_candidate)):
+                             ("build-linux", build_linux_candidate), ("verify-linux", verify_linux_candidate),
+                             ("build-macos", build_macos_candidate), ("verify-macos", verify_macos_candidate)):
         command = commands.add_parser(action)
         command.add_argument("directory", type=Path)
         command.set_defaults(function=function)
@@ -368,8 +478,10 @@ if __name__ == "__main__":
     assemble.add_argument("windows", type=Path)
     assemble.add_argument("linux", type=Path)
     assemble.add_argument("output", type=Path)
+    assemble.add_argument("--macos", type=Path, help="include a verified macOS desktop candidate")
     args = parser.parse_args()
     if args.action == "assemble":
-        assemble_release(args.windows.resolve(), args.linux.resolve(), args.output.resolve())
+        assemble_release(args.windows.resolve(), args.linux.resolve(), args.output.resolve(),
+                         args.macos.resolve() if args.macos is not None else None)
     else:
         args.function(args.directory.resolve())

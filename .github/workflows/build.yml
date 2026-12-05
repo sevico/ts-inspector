@@ -1,0 +1,73 @@
+name: Build and test
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cli:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025
+            suffix: .exe
+          - runner: ubuntu-24.04
+            suffix: ""
+          - runner: ubuntu-24.04-arm
+            suffix: ""
+          - runner: macos-15-intel
+            suffix: ""
+          - runner: macos-15
+            suffix: ""
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version: "1.27.4"
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Run CLI tests and media smoke test
+        shell: bash
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          go test ./...
+          go build -trimpath -o "$RUNNER_TEMP/ts-inspector${{ matrix.suffix }}" ./cmd/ts-inspector
+          python scripts/smoke_cli.py "$RUNNER_TEMP/ts-inspector${{ matrix.suffix }}"
+
+  windows-candidate:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version: "1.27.4"
+          cache-dependency-path: |
+            go.sum
+            desktop/go.sum
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24.4.1"
+          cache: npm
+          cache-dependency-path: desktop/frontend/package-lock.json
+      - name: Install the pinned Wails CLI
+        shell: pwsh
+        run: |
+          go install github.com/wailsapp/wails/v2/cmd/wails@v2.14.0
+          Join-Path (go env GOPATH) 'bin' | Add-Content $env:GITHUB_PATH
+      - name: Build and verify candidate archives
+        shell: pwsh
+        run: |
+          $artifacts = Join-Path $env:RUNNER_TEMP 'TS-Inspector-candidate'
+          python scripts/release.py build $artifacts
+          python scripts/release.py verify $artifacts

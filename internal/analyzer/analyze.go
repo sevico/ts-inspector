@@ -1,0 +1,383 @@
+package analyzer
+
+import (
+	"bufio"
+	"context"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+)
+
+const maxEvents = 10000
+
+type scanner struct {
+	report              Report
+	stats               [nullPID + 1]PIDStats
+	continuity          [nullPID + 1]continuity
+	pat                 patState
+	pmts                map[uint16]pmt
+	pmtPIDs             map[uint16]bool
+	sections            map[uint16]*sectionAssembler
+	clocks              map[uint16]*pcrClock
+	clockOrder          []uint16
+	declaredClocks      map[uint16]bool
+	programClockChanged bool
+	binWidth            int64
+	timestamps          timestampScan
+	codecs              codecScan
+}
+
+// Analyze scans a TS file or the local ranges in a media playlist.
+func Analyze(ctx context.Context, input string, options Options) (*Analysis, error) {
+	source, err := openMedia(ctx, input)
+	if err != nil {
+		return nil, err
+	}
+	s := newScanner(FileSummary{Name: filepath.Base(source.path), SizeBytes: source.size, PacketSize: PacketSize})
+	if !options.SkipProbe {
+		s.codecs.tracks = make(map[uint16]*codecTrack)
+	}
+	notify := func(phase string, bytes int64) {
+		if options.OnProgress != nil {
+			options.OnProgress(Progress{Phase: phase, ReadBytes: bytes, SizeBytes: source.size})
+		}
+	}
+	notify("scan", 0)
+	if err := s.scanSource(ctx, source, notify); err != nil {
+		return nil, err
+	}
+	s.summarizePrograms()
+	s.finishTimeline()
+	if s.report.File.DurationSeconds == nil && source.duration > 0 {
+		s.report.File.DurationSeconds = valuePtr(source.duration)
+		s.report.File.DurationSource = "hls"
+	}
+
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	s.report.Streams, s.report.Probe = s.codecs.summarize(s.report.Streams, source)
+	if duration := s.report.File.DurationSeconds; duration != nil && *duration > 0 {
+		s.report.File.AverageBitrate = valuePtr(float64(source.size) * 8 / *duration)
+	}
+	if !source.unchanged() {
+		return nil, errors.New("source file changed during analysis; open it again")
+	}
+	s.report.Timestamps = s.timestamps.result(s.report.Streams, source)
+	for index := range s.report.Events {
+		event := &s.report.Events[index]
+		if event.Offset != nil {
+			event.Source = source.location(*event.Offset)
+		}
+	}
+	s.finalize()
+	notify("done", source.size)
+	return &Analysis{Report: s.report, source: source}, nil
+}
+
+func newScanner(file FileSummary) *scanner {
+	s := &scanner{
+		report: Report{
+			SchemaVersion: 1, ToolVersion: Version, File: file,
+			Programs: []Program{}, Streams: []Stream{}, PIDs: []PIDStats{},
+			Events: []Event{}, EventCounts: make(map[string]int64),
+		},
+		pmts: make(map[uint16]pmt), sections: make(map[uint16]*sectionAssembler),
+		clocks: make(map[uint16]*pcrClock), declaredClocks: make(map[uint16]bool),
+		timestamps: newTimestampScan(),
+	}
+	s.createBins()
+	return s
+}
+
+func (s *scanner) scanSource(ctx context.Context, source *mediaSource, notify func(string, int64)) error {
+	reader := bufio.NewReaderSize(nil, 2*syncWindow)
+	for _, piece := range source.pieces {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if source.playlist {
+			s.report.Segments = append(s.report.Segments, piece.SegmentInfo)
+		}
+		if piece.Discontinuity {
+			where := location{offset: piece.StartOffset, index: s.report.File.PacketCount}
+			s.timestamps.markAll(where, "hls_discontinuity")
+			s.clearPacketHistory()
+			if s.report.File.PacketCount > 0 {
+				s.programClockChanged = true
+				s.addAt("hls_discontinuity", "notice", nil, where, "The local HLS playlist declares EXT-X-DISCONTINUITY at this segment.")
+			}
+			clear(s.clocks)
+			s.clockOrder = s.clockOrder[:0]
+		}
+		file, err := piece.open()
+		if err != nil {
+			return err
+		}
+		reader.Reset(io.NewSectionReader(file, piece.SourceOffset, piece.Length))
+		err = s.scan(ctx, reader, piece.StartOffset, notify)
+		file.Close()
+		if err != nil {
+			if source.playlist {
+				return fmt.Errorf("segment %d (%s): %w", piece.Index, piece.Name, err)
+			}
+			return err
+		}
+		notify("scan", piece.StartOffset+piece.Length)
+	}
+	return nil
+}
+
+func (s *scanner) clearPacketHistory() {
+	clear(s.continuity[:])
+	clear(s.timestamps.pending)
+	s.codecs.resetPending()
+	for _, assembler := range s.sections {
+		assembler.reset()
+	}
+}
+
+func (s *scanner) scan(ctx context.Context, reader *bufio.Reader, base int64, notify func(string, int64)) error {
+	detected, err := probeLayout(reader)
+	if err != nil {
+		return err
+	}
+	offset := base + int64(detected.start)
+	if detected.start > 0 {
+		raw, err := reader.Peek(min(detected.start, 4))
+		if err != nil {
+			return err
+		}
+		s.noteSyncLoss(base, int64(detected.start), raw, true)
+		s.clearPacketHistory()
+		if _, err := reader.Discard(detected.start); err != nil {
+			return err
+		}
+	}
+	lastReport := time.Now()
+	for {
+		if s.report.File.PacketCount%2048 == 0 {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if offset > 0 && time.Since(lastReport) >= 150*time.Millisecond {
+				notify("scan", offset)
+				lastReport = time.Now()
+			}
+		}
+		data, err := reader.Peek(PacketSize)
+		if err == io.EOF {
+			if len(data) > 0 {
+				s.report.File.TailBytes += int64(len(data))
+				where := location{offset, s.report.File.PacketCount, headerHex(data)}
+				event := at("trailing_bytes", "warning", nil, where, "File ends with an incomplete TS packet or extra bytes.")
+				event.ByteCount = int64(len(data))
+				event.Actual = strconv.Itoa(len(data))
+				event.Expected = strconv.Itoa(PacketSize)
+				s.add(event)
+				s.clearPacketHistory()
+			}
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if data[0] != 0x47 {
+			firstBytes := append([]byte(nil), data[:4]...)
+			skipped, recovered, err := resync(ctx, reader)
+			if err != nil {
+				return err
+			}
+			s.noteSyncLoss(offset, skipped, firstBytes, recovered)
+			offset += skipped
+			s.clearPacketHistory()
+			if !recovered {
+				return nil
+			}
+			continue
+		}
+		s.consumePacket(data, offset)
+		if _, err := reader.Discard(PacketSize); err != nil {
+			return err
+		}
+		offset += PacketSize
+	}
+}
+
+func (s *scanner) consumePacket(data []byte, offset int64) {
+	p, err := parsePacket(data)
+	packetIndex := s.report.File.PacketCount
+	s.report.File.PacketCount++
+
+	stats := &s.stats[p.pid]
+	stats.PID = p.pid
+	stats.Packets++
+	binNumber := min(int(offset/s.binWidth), len(s.report.Timeline.Bins)-1)
+	bin := &s.report.Timeline.Bins[binNumber]
+	bin.Packets++
+	bin.ByPID[p.pid]++
+
+	where := location{offset: offset, index: packetIndex}
+	evidence := func() location {
+		where.header = headerHex(data)
+		return where
+	}
+	if p.tei {
+		stats.TransportErrors++
+		s.addAt("tei", "error", valuePtr(p.pid), evidence(), "transport_error_indicator is set.")
+	}
+	if p.scrambling != 0 {
+		stats.ScrambledPackets++
+		if stats.ScrambledPackets == 1 && p.pid != nullPID {
+			s.addAt("scrambled", "notice", valuePtr(p.pid), evidence(), "Transport packet is marked scrambled.")
+		}
+	}
+	if err != nil {
+		s.addAt("packet_invalid", "warning", valuePtr(p.pid), evidence(), err.Error())
+	}
+	if err != nil || p.tei {
+		s.continuity[p.pid].seen = false
+		s.resetSection(p.pid)
+		delete(s.timestamps.pending, p.pid)
+		s.codecs.resetPID(p.pid)
+		return
+	}
+	if p.hasPayload {
+		stats.PayloadPackets++
+	}
+	if p.pid == nullPID {
+		return
+	}
+
+	cc := s.continuity[p.pid].observe(p, data)
+	if cc.mismatch {
+		stats.ContinuityErrors++
+		event := at("cc_discontinuity", "warning", valuePtr(p.pid), evidence(), "Continuity counter differs from the expected value for this PID.")
+		event.Expected = strconv.Itoa(int(cc.expected))
+		event.Actual = strconv.Itoa(int(p.cc))
+		s.add(event)
+	}
+	if cc.mismatch || p.discontinuity || p.scrambling != 0 {
+		s.resetSection(p.pid)
+		delete(s.timestamps.pending, p.pid)
+		s.codecs.resetPID(p.pid)
+	}
+	if p.hasPCR {
+		stats.PCRSamples++
+	}
+	if cc.duplicate {
+		stats.Duplicates++
+	}
+	if p.hasPCR || p.discontinuity {
+		s.observeClock(p, evidence(), binNumber)
+	}
+	if p.discontinuity && s.timestamps.markPID(p.pid, evidence()) {
+		s.addAt("pes_discontinuity", "notice", valuePtr(p.pid), where, "The TS discontinuity indicator starts a new timestamp comparison interval.")
+	}
+	if cc.duplicate || p.scrambling != 0 || !p.hasPayload {
+		return
+	}
+	if p.pid == 0 || s.pmtPIDs[p.pid] {
+		s.feedSection(p, evidence())
+	} else {
+		s.readTimestamp(p, data, where)
+		s.codecs.consume(p, where)
+	}
+}
+
+func (s *scanner) feedSection(p packet, where location) {
+	assembler := s.sections[p.pid]
+	if assembler == nil {
+		assembler = &sectionAssembler{}
+		s.sections[p.pid] = assembler
+	}
+	err := assembler.feed(p.payload, p.pusi, where, func(data []byte, start location) {
+		s.acceptSection(p.pid, data, start)
+	})
+	if err != nil {
+		s.addAt("psi_invalid", "warning", valuePtr(p.pid), where, err.Error())
+	}
+}
+
+func (s *scanner) resetSection(pid uint16) {
+	if assembler := s.sections[pid]; assembler != nil {
+		assembler.reset()
+	}
+}
+
+func (s *scanner) noteSyncLoss(offset, skipped int64, raw []byte, recovered bool) {
+	s.report.File.SkippedBytes += skipped
+	where := location{offset, s.report.File.PacketCount, headerHex(raw)}
+	detail := "Could not reestablish 188-byte alignment before the end of the file."
+	if recovered {
+		detail = "Skipped bytes before recovering 188-byte packet alignment."
+	}
+	event := at("sync_loss", "error", nil, where, detail)
+	event.ByteCount = skipped
+	s.add(event)
+}
+
+func (s *scanner) finalize() {
+	for _, stats := range s.stats {
+		if stats.Packets > 0 {
+			s.report.PIDs = append(s.report.PIDs, stats)
+		}
+	}
+	sort.SliceStable(s.report.Events, func(i, j int) bool {
+		left, right := s.report.Events[i].Offset, s.report.Events[j].Offset
+		return left != nil && (right == nil || *left < *right)
+	})
+}
+
+func at(code, level string, pid *uint16, where location, detail string) Event {
+	return Event{
+		Code: code, Level: level, PID: pid, Detail: detail, HeaderHex: where.header,
+		Offset: valuePtr(where.offset), PacketIndex: valuePtr(where.index),
+	}
+}
+
+func (s *scanner) addAt(code, level string, pid *uint16, where location, detail string) {
+	s.add(at(code, level, pid, where, detail))
+}
+
+func (s *scanner) add(event Event) {
+	s.report.EventCount++
+	s.report.EventCounts[event.Code]++
+	if len(s.report.Events) < maxEvents {
+		s.report.Events = append(s.report.Events, event)
+	}
+}
+
+func headerHex(data []byte) string {
+	if len(data) > 4 {
+		data = data[:4]
+	}
+	return strings.ToUpper(hex.EncodeToString(data))
+}
+
+func sameSnapshot(before, after os.FileInfo) bool {
+	return after != nil && os.SameFile(before, after) &&
+		before.Size() == after.Size() && before.ModTime().Equal(after.ModTime())
+}
+
+func (a *Analysis) IsSource(path string) bool {
+	return a.source.isSource(path)
+}
+
+func (a *Analysis) InspectEvent(index int) (Evidence, error) {
+	if index < 0 || index >= len(a.Report.Events) {
+		return Evidence{}, fmt.Errorf("event index %d is out of range", index)
+	}
+	event := a.Report.Events[index]
+	if event.Offset == nil {
+		return Evidence{}, errors.New("this event has no packet offset")
+	}
+	return a.source.inspect(*event.Offset, event.ByteCount, event.Code)
+}

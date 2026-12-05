@@ -1,0 +1,15 @@
+{
+  "$schema": "https://wails.io/schemas/config.v2.json",
+  "name": "TS Inspector",
+  "outputfilename": "TS Inspector",
+  "frontend:install": "npm ci --no-audit --no-fund",
+  "frontend:build": "npm run build",
+  "frontend:dev:watcher": "npm run dev",
+  "frontend:dev:serverUrl": "auto",
+  "wailsjsdir": "./frontend",
+  "info": {
+    "productName": "TS Inspector",
+    "productVersion": "0.3.2",
+    "comments": "Local MPEG-TS analyzer"
+  }
+}

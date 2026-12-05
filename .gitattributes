@@ -1,0 +1,6 @@
+* text=auto eol=lf
+*.png binary
+*.ico binary
+*.dll binary
+samples/*.ts binary
+desktop/third_party/go-webview2/LICENSE-WebView2-SDK.txt -text

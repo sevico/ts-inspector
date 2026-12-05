@@ -1,0 +1,80 @@
+"""Run the packaged CLI against the real media fixtures with a restricted PATH."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+from tempfile import TemporaryDirectory
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def smoke(executable: Path, samples: Path, version: str) -> None:
+    executable = executable.resolve()
+    samples = samples.resolve()
+    with TemporaryDirectory(prefix="ts-inspector-smoke-") as scratch:
+        search_path = Path(os.environ["SystemRoot"]) / "System32" if os.name == "nt" else Path(scratch)
+        env = dict(os.environ, PATH=str(search_path))
+        for tool in ("ffmpeg", "ffprobe", "ffplay"):
+            if shutil.which(tool, path=str(search_path)):
+                raise RuntimeError(f"{tool} is available in the smoke-test PATH")
+
+        def run(*args):
+            output = subprocess.check_output([executable, *args], env=env, cwd=scratch, timeout=60)
+            return json.loads(output)
+
+        def analyze(path):
+            result = run("analyze", "--json", path)
+            assert result["toolVersion"] == version
+            assert result["probe"] == {"state": "ok", "source": "native"}
+            video, audio = result["streams"]
+            assert (video["profile"], video["width"], video["height"], video["frameRate"]) == ("High", 960, 540, "25/1")
+            assert video["frameRateSource"] == "sps_vui"
+            assert (audio["profile"], audio["sampleRate"], audio["channels"]) == ("LC", 48000, 1)
+            return result
+
+        transport = Path(scratch) / "验收 单切片.ts"
+        shutil.copyfile(samples / "segment_00.ts", transport)
+        single = analyze(transport)
+        assert single["file"]["name"] == transport.name
+        assert single["eventCount"] == 0
+        video, audio = single["timestamps"]["tracks"]
+        assert (video["ptsCount"], video["dtsCount"], audio["ptsCount"]) == (150, 145, 31)
+        first = video["points"][0]
+        assert (first["pts"], first["dts"], first["offset"]) == (133200, 126000, 0x234)
+        assert single["timestamps"]["avOffsets"][0]["deltaTicks"] == -1920
+
+        playlist = samples / "timestamps-discontinuity.m3u8"
+        report = analyze(playlist)
+        assert report["file"]["durationSource"] == "hls" and report["file"]["durationSeconds"] == 12
+        assert report["eventCounts"] == {"hls_discontinuity": 1}
+        assert [epoch["reason"] for epoch in report["timestamps"]["epochs"]] == ["initial", "hls_discontinuity"]
+        video, audio = report["timestamps"]["tracks"]
+        assert (video["ptsCount"], video["dtsCount"], audio["ptsCount"]) == (300, 290, 62)
+        last = video["points"][-1]
+        assert (last["pts"], last["dts"], last["offset"]) == (666000, 662400, 0x1C8238)
+        assert last["source"] == {"segment": 2, "name": "segment_00.ts", "offset": 0xE33E4}
+        evidence = run("packet", "--offset", str(last["offset"]), playlist)
+        assert evidence["selected"]["source"] == last["source"]
+        assert evidence["selected"]["pid"] == 0x100
+        skipped = run("analyze", "--json", "--no-probe", playlist)
+        assert skipped["probe"] == {"state": "disabled", "source": "native"}
+        for key in ("file", "programs", "timeline", "timestamps", "events", "eventCounts"):
+            assert report[key] == skipped[key], key
+
+        diagnostic = samples / "segment_diagnostic.ts"
+        if diagnostic.is_file():
+            assert analyze(diagnostic)["eventCounts"] == {"cc_discontinuity": 1, "tei": 1}
+    print(f"{executable.name}: TS, HLS, codec metadata, PTS/DTS and packet evidence passed", flush=True)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("executable", type=Path)
+    parser.add_argument("--samples", type=Path, default=ROOT / "samples")
+    parser.add_argument("--version", default=json.loads((ROOT / "desktop/frontend/package.json").read_text(encoding="utf-8"))["version"])
+    args = parser.parse_args()
+    smoke(args.executable, args.samples, args.version)

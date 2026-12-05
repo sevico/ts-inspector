@@ -1,0 +1,10 @@
+/desktop/frontend/node_modules/
+/desktop/frontend/dist/
+/desktop/frontend/wailsjs/
+/desktop/frontend/package.json.md5
+/desktop/build/bin/
+/desktop/build/windows/icon.ico
+__pycache__/
+*.syso
+*.exe
+*.ts-report.json

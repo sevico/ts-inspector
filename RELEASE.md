@@ -53,7 +53,9 @@ python3 scripts/release.py verify-macos ../ts-inspector-macos
 
 ## GitHub Actions 构建
 
-在 GitHub Actions 中运行 **Build release from tag**，填写与源码版本一致的 Git 标签。下载 `TS-Inspector-<tag>-all-platforms`，其中包含三个桌面包、CLI 包、源码包、`BUILD-INFO.json` 和 `SHA256SUMS.txt`。校验后可将这些文件一起上传到该标签的 GitHub Release。
+在 GitHub Actions 中运行 **Build release from tag**，填写与源码版本一致的 Git 标签。`TS-Inspector-<tag>-all-platforms` 产物包含三个桌面包、CLI 包、源码包、`BUILD-INFO.json` 和 `SHA256SUMS.txt`。
+
+构建成功后运行 **Publish verified release**，填写同一个标签和构建运行 ID。工作流会校验归档、版本和源码提交，再创建 GitHub Release。发行说明来自 Git 注释标签。
 
 从各平台构建产物手动合并时，脚本校验三端的源码提交和版本。
 

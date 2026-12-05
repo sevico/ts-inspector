@@ -1,0 +1,61 @@
+name: Publish verified release
+run-name: Publish TS Inspector ${{ inputs.tag }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Version tag to publish
+        required: true
+        type: string
+      build_run:
+        description: Run ID of the successful Build release from tag workflow
+        required: true
+        type: string
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Confirm the build workflow succeeded
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BUILD_RUN: ${{ inputs.build_run }}
+        run: |
+          [[ "$BUILD_RUN" =~ ^[0-9]+$ ]]
+          test "$(gh run view "$BUILD_RUN" --json conclusion,workflowName --jq \
+            'select(.workflowName == "Build release from tag") | .conclusion')" = success
+      - uses: actions/checkout@v6
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: TS-Inspector-${{ inputs.tag }}-all-platforms
+          run-id: ${{ inputs.build_run }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/ts-inspector-publish
+      - name: Verify and publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          directory="$RUNNER_TEMP/ts-inspector-publish"
+          python scripts/release.py verify "$directory"
+          jq -e --arg version "${RELEASE_TAG#v}" --arg commit "$(git rev-parse HEAD)" \
+            '.version == $version and .sourceCommit == $commit and has("linuxDesktop") and has("macosDesktop")' \
+            "$directory/BUILD-INFO.json" > /dev/null
+          flags=()
+          if [[ "$RELEASE_TAG" == *-* ]]; then
+            flags+=(--prerelease)
+          fi
+          gh release create "$RELEASE_TAG" "$directory"/* --verify-tag --notes-from-tag \
+            --title "TS Inspector $RELEASE_TAG" "${flags[@]}"

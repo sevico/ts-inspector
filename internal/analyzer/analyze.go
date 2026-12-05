@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -34,6 +33,7 @@ type scanner struct {
 	timestamps          timestampScan
 	codecs              codecScan
 	source              *mediaSource
+	scanningPrefix      bool
 }
 
 // Analyze scans a TS file or the local ranges in a media playlist.
@@ -69,7 +69,7 @@ func Analyze(ctx context.Context, input string, options Options) (*Analysis, err
 	if duration := s.report.File.DurationSeconds; duration != nil && *duration > 0 && !s.report.Partial {
 		s.report.File.AverageBitrate = valuePtr(float64(source.size) * 8 / *duration)
 	}
-	if !source.unchanged() {
+	if !source.unchangedThrough(len(source.pieces)) {
 		return nil, errors.New("source file changed during analysis; open it again")
 	}
 	s.report.Timestamps = s.timestamps.result(s.report.Streams, source)
@@ -139,9 +139,8 @@ func (s *scanner) scanSource(ctx context.Context, source *mediaSource, notify fu
 				segment.Boundary.Status = "unavailable"
 			}
 		}
-		piece.firstPacket = where.index
-		if !piece.Initialization && piece.Error == "" {
-			piece.pmts, piece.pmtPIDs = maps.Clone(s.pmts), maps.Clone(s.pmtPIDs)
+		if !s.scanningPrefix && !piece.Initialization && piece.Error == "" {
+			s.saveSegmentStart(piece)
 		}
 		if err := s.scanPiece(ctx, reader, piece, notify); err != nil {
 			if ctx.Err() != nil {
@@ -341,7 +340,7 @@ func (s *scanner) consumePacket(data []byte, offset int64) {
 	}
 	if p.pid == 0 || s.pmtPIDs[p.pid] {
 		s.feedSection(p, evidence())
-	} else {
+	} else if !s.scanningPrefix {
 		s.readTimestamp(p, data, where)
 		s.codecs.consume(p, where)
 	}

@@ -5,6 +5,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 )
 
@@ -104,6 +105,15 @@ func TestPlaylistKeepsReadableSegmentsAfterMissingOrInvalidInput(t *testing.T) {
 	if err != nil || evidence.Selected.Source.Segment != 4 || evidence.Selected.Source.Offset != 2*PacketSize {
 		t.Fatalf("wrong post-gap packet evidence: %+v, %v", evidence, err)
 	}
+	detail, err := AnalyzeSegmentTimestamps(context.Background(), playlist, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	point := detail.Tracks[0].Points[0]
+	if point.Offset != last.Tracks[0x100].FirstDTS.Offset || point.PacketIndex != 7 ||
+		point.Source == nil || *point.Source != *evidence.Selected.Source {
+		t.Fatalf("wrong focused packet coordinates after unavailable ranges: %+v", point)
+	}
 }
 
 func TestSegmentTimestampsInheritInitializationTables(t *testing.T) {
@@ -135,5 +145,55 @@ func TestSegmentTimestampsInheritInitializationTables(t *testing.T) {
 	}
 	if point := detail.Tracks[0].Points[0]; point.Source == nil || point.Source.Offset != 376 || point.PacketIndex != 2 {
 		t.Fatalf("wrong initialization range coordinates: %+v", point)
+	}
+}
+
+func TestSegmentTimestampsApplyPMTUpdateWithInheritedPAT(t *testing.T) {
+	dir := filepath.Dir(writeFixture(t, bytes.Join(timestampProgramPackets(), nil)))
+	pmtUpdate := section([]byte{
+		0x02, 0xb0, 0x1d, 0, 1, 0xc3, 0, 0, 0xe1, 0, 0xf0, 0,
+		0x1b, 0xe1, 0, 0xf0, 0, 0x06, 0xe1, 2, 0xf0, 0x06, 0x05, 0x04, 'A', 'C', '-', '3',
+	})
+	media := [][]byte{psiPacket(0x1000, 1, true, append([]byte{0}, pmtUpdate...))}
+	for i := range 3 {
+		dts := int64(i) * 3600
+		media = append(media,
+			psiPacket(0x100, uint8(i), true, testPES(0xe0, dts+7200, &dts)),
+			psiPacket(0x102, uint8(i), true, testPES(0xbd, dts+5280, nil)),
+		)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "media.ts"), bytes.Join(media, nil), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	playlist := filepath.Join(dir, "local.m3u8")
+	content := "#EXTM3U\n#EXT-X-MAP:URI=\"sample.ts\"\n#EXTINF:1,\nmedia.ts\n"
+	if err := os.WriteFile(playlist, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := context.Background()
+	analysis, err := Analyze(ctx, playlist, Options{SkipProbe: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if track := analysis.Report.Segments[1].Tracks[0x102]; track == nil || track.PTSCount != 3 {
+		t.Fatalf("expected the updated PMT's private audio in the full analysis, got %+v", track)
+	}
+	detail, err := analysis.SegmentTimestamps(ctx, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(detail.Tracks) != 2 || detail.Tracks[1].PID != 0x102 || detail.Tracks[1].PTSCount != 3 {
+		t.Fatalf("expected private audio timestamps in the focus report, got %+v", detail.Tracks)
+	}
+	if len(detail.AVOffsets) != 1 || detail.AVOffsets[0].DeltaTicks != -1920 {
+		t.Fatalf("expected audio and video in the same program clock, got %+v", detail.AVOffsets)
+	}
+	direct, err := AnalyzeSegmentTimestamps(ctx, playlist, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(direct, detail) {
+		t.Fatalf("direct focus differs from rescan: got %+v, want %+v", direct, detail)
 	}
 }

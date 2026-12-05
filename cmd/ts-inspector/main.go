@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"slices"
 	"strconv"
 
 	"ts-inspector/internal/analyzer"
@@ -64,10 +65,19 @@ func analyzeCommand(ctx context.Context, args []string, output io.Writer) error 
 	if err != nil {
 		return err
 	}
+	report := analysis.Report
 	if *asJSON {
-		return writeJSON(output, analysis.Report)
+		if err := writeJSON(output, report); err != nil {
+			return err
+		}
+	} else {
+		writeSummary(output, report)
 	}
-	writeSummary(output, analysis.Report)
+	if report.Partial && !slices.ContainsFunc(report.Segments, func(segment analyzer.SegmentInfo) bool {
+		return !segment.Initialization && segment.Error == ""
+	}) {
+		return errors.New("no readable HLS media segments")
+	}
 	return nil
 }
 
@@ -112,11 +122,7 @@ func timestampsCommand(ctx context.Context, args []string, output io.Writer) err
 	if flags.NArg() != 1 || *segment < 1 {
 		return errors.New("usage: ts-inspector timestamps --segment N FILE.m3u8")
 	}
-	analysis, err := analyzer.Analyze(ctx, flags.Arg(0), analyzer.Options{SkipProbe: true})
-	if err != nil {
-		return err
-	}
-	timestamps, err := analysis.SegmentTimestamps(ctx, *segment)
+	timestamps, err := analyzer.AnalyzeSegmentTimestamps(ctx, flags.Arg(0), *segment)
 	if err != nil {
 		return err
 	}

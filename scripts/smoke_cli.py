@@ -78,6 +78,26 @@ def smoke(executable: Path, samples: Path, version: str) -> None:
         partial = analyze(partial_path)
         assert partial["partial"] and partial["timestamps"]["tracks"][0]["ptsCount"] == 150
         assert partial["segments"][1]["error"] and partial["events"][0]["source"]["segment"] == 2
+        first_detail = run("timestamps", "--segment", "1", partial_path)
+        first_point = first_detail["tracks"][0]["points"][0]
+        assert first_point["packetIndex"] == first["packetIndex"]
+        assert first_point["source"] == {"segment": 1, "name": transport.name, "offset": first["offset"]}
+
+        unavailable_path = Path(scratch) / "all-unavailable.m3u8"
+        for initialization, packets in (("", 0), (f'#EXT-X-MAP:URI="{transport.name}",BYTERANGE="376@188"\n', 2)):
+            unavailable_path.write_text(
+                f"#EXTM3U\n#EXT-X-VERSION:6\n#EXT-X-TARGETDURATION:6\n{initialization}"
+                "#EXTINF:6,\nmissing-segment.ts\n",
+                encoding="utf-8",
+            )
+            result = subprocess.run(
+                [executable, "analyze", "--json", unavailable_path],
+                env=env, cwd=scratch, timeout=60, capture_output=True,
+            )
+            unavailable = json.loads(result.stdout)
+            assert unavailable["partial"] and unavailable["file"]["packetCount"] == packets
+            assert unavailable["eventCounts"]["hls_segment_unavailable"] == 1
+            assert result.returncode == 1 and b"no readable HLS media segments" in result.stderr
 
         skipped = run("analyze", "--json", "--no-probe", playlist)
         assert skipped["probe"] == {"state": "disabled", "source": "native"}

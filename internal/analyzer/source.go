@@ -19,6 +19,8 @@ type inputPiece struct {
 	path        string
 	stamp       os.FileInfo
 	firstPacket int64
+	pat         patState
+	transportID *uint16
 	pmts        map[uint16]pmt
 	pmtPIDs     map[uint16]bool
 }
@@ -97,12 +99,12 @@ func (s *mediaSource) location(offset int64) *PacketSource {
 	return nil
 }
 
-func (s *mediaSource) unchanged() bool {
+func (s *mediaSource) unchangedThrough(pieceCount int) bool {
 	now, err := os.Stat(s.path)
 	if err != nil || !sameSnapshot(s.stamp, now) {
 		return false
 	}
-	for _, piece := range s.pieces {
+	for _, piece := range s.pieces[:pieceCount] {
 		if piece.stamp == nil {
 			continue
 		}

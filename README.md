@@ -48,7 +48,9 @@ Windows 桌面版需要 Microsoft Edge WebView2 Evergreen Runtime。如果启动
 
 相邻切片的 DTS 差以同一 PID 的观测值计算，沿用时钟回绕和异常间隔的判断。清单声明的断点单独显示。缺片或不可解析的切片会标记为不可用，报告继续保留其余切片，并用 `partial` 标记覆盖不全。缺失范围后的可用片使用新的时钟比较区间。
 
-CLI 用 `analyze --json local.m3u8` 导出相同的切片摘要。`timestamps --segment 2 local.m3u8` 读取单片的详细时间戳，参数是报告里的 `segments[].index`，从 1 起算。媒体序号取自清单，以字符串保存完整精度。初始化段占用报告索引。
+CLI 用 `analyze --json local.m3u8` 导出相同的切片摘要。所有媒体片均不可用时，`analyze` 会输出报告并以状态码 `1` 退出。
+
+`timestamps --segment 2 local.m3u8` 读取单片的详细时间戳，参数是报告里的 `segments[].index`，从 1 起算。查询读取目标片及其前序切片的媒体数据，以恢复节目表和原始包号。媒体序号取自清单，以字符串保存完整精度。初始化段占用报告索引。
 
 <details>
 <summary>分析口径与长文件处理</summary>

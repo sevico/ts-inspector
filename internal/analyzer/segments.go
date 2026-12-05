@@ -65,26 +65,78 @@ func (s *scanner) recordSegmentBoundary(pid uint16, previous, offset, delta int6
 	})
 }
 
-// SegmentTimestamps rescans just the selected local range for a denser timeline.
-// It uses the original aggregate coordinates and creates local clock epochs.
+func (s *scanner) saveSegmentStart(piece *inputPiece) {
+	piece.firstPacket = s.report.File.PacketCount
+	piece.pat, piece.transportID = s.pat, s.report.TransportID
+	piece.pat.sections = maps.Clone(s.pat.sections)
+	piece.pmts, piece.pmtPIDs = maps.Clone(s.pmts), maps.Clone(s.pmtPIDs)
+}
+
+// AnalyzeSegmentTimestamps reads the selected range with its preceding program tables
+// and aggregate packet numbering.
+func AnalyzeSegmentTimestamps(ctx context.Context, input string, index int) (TimestampReport, error) {
+	source, err := openMedia(ctx, input)
+	if err != nil {
+		return TimestampReport{}, err
+	}
+	piece, err := source.mediaSegment(index)
+	if err != nil {
+		return TimestampReport{}, err
+	}
+	if index > 1 {
+		prefix := *source
+		prefix.pieces, prefix.size = source.pieces[:index-1], piece.StartOffset
+		s := newScanner(FileSummary{SizeBytes: prefix.size, PacketSize: PacketSize})
+		s.scanningPrefix = true
+		if err := s.scanSource(ctx, &prefix, func(string, int64) {}); err != nil {
+			return TimestampReport{}, err
+		}
+		s.saveSegmentStart(piece)
+	}
+	result, err := source.scanSegmentTimestamps(ctx, piece)
+	if err != nil {
+		return TimestampReport{}, err
+	}
+	if !source.unchangedThrough(index) {
+		return TimestampReport{}, errors.New("source file changed during analysis; open it again")
+	}
+	return result, nil
+}
+
+// SegmentTimestamps rescans the selected range using the original analysis's coordinates.
 func (a *Analysis) SegmentTimestamps(ctx context.Context, index int) (TimestampReport, error) {
-	if !a.source.playlist || index < 1 || index > len(a.source.pieces) {
-		return TimestampReport{}, fmt.Errorf("segment %d is outside the playlist", index)
+	piece, err := a.source.mediaSegment(index)
+	if err != nil {
+		return TimestampReport{}, err
 	}
-	piece := &a.source.pieces[index-1]
+	return a.source.scanSegmentTimestamps(ctx, piece)
+}
+
+func (source *mediaSource) mediaSegment(index int) (*inputPiece, error) {
+	if !source.playlist || index < 1 || index > len(source.pieces) {
+		return nil, fmt.Errorf("segment %d is outside the playlist", index)
+	}
+	piece := &source.pieces[index-1]
 	if piece.Initialization || piece.Error != "" {
-		return TimestampReport{}, errors.New("the selected segment has no readable media timestamps")
+		return nil, errors.New("the selected segment has no readable media timestamps")
 	}
+	return piece, nil
+}
+
+func (source *mediaSource) scanSegmentTimestamps(ctx context.Context, piece *inputPiece) (TimestampReport, error) {
 	if err := ctx.Err(); err != nil {
 		return TimestampReport{}, err
 	}
-	playlist, err := os.Stat(a.source.path)
-	if err != nil || !sameSnapshot(a.source.stamp, playlist) {
+	playlist, err := os.Stat(source.path)
+	if err != nil || !sameSnapshot(source.stamp, playlist) {
 		return TimestampReport{}, errors.New("playlist changed since analysis; open it again")
 	}
 	s := newScanner(FileSummary{SizeBytes: piece.StartOffset + piece.Length, PacketCount: piece.firstPacket, PacketSize: PacketSize})
 	// A cut can inherit PAT/PMT from an initialization range or earlier media.
-	s.pmts, s.pmtPIDs = maps.Clone(piece.pmts), maps.Clone(piece.pmtPIDs)
+	s.pat, s.report.TransportID = piece.pat, piece.transportID
+	s.pat.sections = maps.Clone(piece.pat.sections)
+	maps.Copy(s.pmts, piece.pmts)
+	s.pmtPIDs = maps.Clone(piece.pmtPIDs)
 	s.timestamps.updatePrograms(s.pmts)
 	reader := bufio.NewReaderSize(nil, 2*syncWindow)
 	if err := s.scanPiece(ctx, reader, piece, func(string, int64) {}); err != nil {
@@ -97,7 +149,8 @@ func (a *Analysis) SegmentTimestamps(ctx context.Context, index int) (TimestampR
 	if err := ctx.Err(); err != nil {
 		return TimestampReport{}, err
 	}
-	return s.timestamps.result(a.Report.Streams, a.source), nil
+	s.summarizePrograms()
+	return s.timestamps.result(s.report.Streams, source), nil
 }
 
 // InspectOffset reads packet evidence at a plotted or reported aggregate offset.

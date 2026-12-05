@@ -111,12 +111,11 @@ def zip_add(archive, name, data, timestamp):
     archive.writestr(entry, data, compress_type=zipfile.ZIP_DEFLATED, compresslevel=7)
 
 
-def write_cli_archive(path, cli, readme, license_bytes, notices, timestamp):
+def write_cli_archive(path, cli, documents, timestamp):
     contents = [(f"{platform}-{arch}/ts-inspector", binary.read_bytes(), 0o755)
                 for (platform, arch), binary in cli.items()]
-    contents += [("README.md", readme, 0o644), ("LICENSE", license_bytes, 0o644),
-                 ("THIRD-PARTY-CLI-NOTICES.txt", notices, 0o644)]
-    with path.open("wb") as file, gzip.GzipFile(fileobj=file, mtime=timestamp) as stream:
+    contents += [(name, data, 0o644) for name, data in documents.items()]
+    with path.open("wb") as file, gzip.GzipFile(filename="", mode="wb", fileobj=file, mtime=timestamp) as stream:
         with tarfile.open(fileobj=stream, mode="w") as archive:
             for name, data, mode in contents:
                 entry = tarfile.TarInfo(name)
@@ -171,12 +170,11 @@ def build_candidate(output):
             run(*scan, "-mode", "binary", binary, cwd=desktop)
 
         cli_notices = third_party_notices(desktop, windows_cli)
-        readme = (project / "README.md").read_bytes()
-        license_bytes = (project / "LICENSE").read_bytes()
+        documents = {name: (project / name).read_bytes() for name in ("README.md", "RELEASE.md", "LICENSE")}
         windows_zip = files / f"{prefix}-windows-x64.zip"
         windows_contents = {
             windows_app.name: windows_app.read_bytes(), windows_cli.name: windows_cli.read_bytes(),
-            "README.md": readme, "LICENSE": license_bytes,
+            **documents,
             "THIRD-PARTY-NOTICES.txt": third_party_notices(desktop, windows_app, include_web=True),
             **{f"samples/{name}": data for name, data in sample_assets(project / "samples").items()},
         }
@@ -192,7 +190,7 @@ def build_candidate(output):
         source_output = files / f"{prefix}-source.zip"
         shutil.copyfile(source_zip, source_output)
         other_cli = files / f"{prefix}-macOS-Linux-CLI.tar.gz"
-        write_cli_archive(other_cli, cli, readme, license_bytes, cli_notices, timestamp)
+        write_cli_archive(other_cli, cli, {**documents, "THIRD-PARTY-CLI-NOTICES.txt": cli_notices}, timestamp)
 
         info = {
             "version": version, "sourceCommit": commit,

@@ -10,7 +10,7 @@ TS Inspector 是一个本地 MPEG-TS 分析工具，支持 HLS 单切片、合�
 
 音视频参数、时间戳和 TS 诊断均由 Go 在本地读取。安装与运行无需 FFmpeg 或 ffprobe。Windows 桌面需要 Microsoft WebView2 Runtime。出现缺少运行时的提示时，可从微软下载 Evergreen Runtime。[微软 WebView2 下载页](https://developer.microsoft.com/microsoft-edge/webview2/#download-section)
 
-v0.3.1 修复 Windows 文件对话框切换焦点时可能退出的问题。桌面构建使用源码包内带焦点修复的 WebView2 Go 绑定。补丁来源和回归测试见 [WebView2 变更说明](desktop/third_party/go-webview2/TS-INSPECTOR.md)。
+v0.3.1 修复 Windows 文件对话框切换焦点时可能退出的问题。桌面构建使用带焦点修复的 WebView2 Go 绑定，源码包的 `desktop/third_party/go-webview2/TS-INSPECTOR.md` 记录补丁来源和回归测试。
 
 ## 命令行
 

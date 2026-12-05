@@ -8,17 +8,17 @@ TS Inspector 是面向多媒体工程师的本地 MPEG-TS 分析工具。用它�
 
 ## 下载
 
-当前版本为 `v0.4.1`。下表的发行包可直接从 GitHub 下载。[v0.4.1 发布说明](https://github.com/sevico/ts-inspector/releases/tag/v0.4.1) · [GitHub Releases](https://github.com/sevico/ts-inspector/releases)
+当前版本为 `v0.5.0`。下表的发行包可直接从 GitHub 下载。[v0.5.0 发布说明](https://github.com/sevico/ts-inspector/releases/tag/v0.5.0) · [GitHub Releases](https://github.com/sevico/ts-inspector/releases)
 
 | 平台 | 发行包内容 | 下载 |
 | --- | --- | --- |
-| Windows x64 | 便携桌面应用、CLI 和测试样片 | [下载 Windows ZIP](https://github.com/sevico/ts-inspector/releases/download/v0.4.1/TS-Inspector-v0.4.1-windows-x64.zip) |
-| Linux x64 | 桌面应用、CLI 和测试样片 | [下载 Linux 桌面 TAR.GZ](https://github.com/sevico/ts-inspector/releases/download/v0.4.1/TS-Inspector-v0.4.1-linux-x64.tar.gz) |
-| macOS Universal | Apple Silicon 与 Intel 通用桌面应用、CLI 和测试样片 | [下载 macOS 桌面 ZIP](https://github.com/sevico/ts-inspector/releases/download/v0.4.1/TS-Inspector-v0.4.1-macOS-universal.zip) |
-| macOS 和 Linux | 命令行工具，两个系统均提供 amd64 和 arm64 | [下载 CLI TAR.GZ](https://github.com/sevico/ts-inspector/releases/download/v0.4.1/TS-Inspector-v0.4.1-macOS-Linux-CLI.tar.gz) |
-| 源码 | Go 解析器、桌面应用源码、样片和分发许可证 | [下载源码 ZIP](https://github.com/sevico/ts-inspector/releases/download/v0.4.1/TS-Inspector-v0.4.1-source.zip) |
+| Windows x64 | 便携桌面应用、CLI 和测试样片 | [下载 Windows ZIP](https://github.com/sevico/ts-inspector/releases/download/v0.5.0/TS-Inspector-v0.5.0-windows-x64.zip) |
+| Linux x64 | 桌面应用、CLI 和测试样片 | [下载 Linux 桌面 TAR.GZ](https://github.com/sevico/ts-inspector/releases/download/v0.5.0/TS-Inspector-v0.5.0-linux-x64.tar.gz) |
+| macOS Universal | Apple Silicon 与 Intel 通用桌面应用、CLI 和测试样片 | [下载 macOS 桌面 ZIP](https://github.com/sevico/ts-inspector/releases/download/v0.5.0/TS-Inspector-v0.5.0-macOS-universal.zip) |
+| macOS 和 Linux | 命令行工具，两个系统均提供 amd64 和 arm64 | [下载 CLI TAR.GZ](https://github.com/sevico/ts-inspector/releases/download/v0.5.0/TS-Inspector-v0.5.0-macOS-Linux-CLI.tar.gz) |
+| 源码 | Go 解析器、桌面应用源码、样片和分发许可证 | [下载源码 ZIP](https://github.com/sevico/ts-inspector/releases/download/v0.5.0/TS-Inspector-v0.5.0-source.zip) |
 
-校验清单包含发行包的 SHA-256，构建记录包含源码提交、工具版本和检查结果。[下载 SHA256SUMS.txt](https://github.com/sevico/ts-inspector/releases/download/v0.4.1/SHA256SUMS.txt) · [下载 BUILD-INFO.json](https://github.com/sevico/ts-inspector/releases/download/v0.4.1/BUILD-INFO.json)
+校验清单包含发行包的 SHA-256，构建记录包含源码提交、工具版本和检查结果。[下载 SHA256SUMS.txt](https://github.com/sevico/ts-inspector/releases/download/v0.5.0/SHA256SUMS.txt) · [下载 BUILD-INFO.json](https://github.com/sevico/ts-inspector/releases/download/v0.5.0/BUILD-INFO.json)
 
 ## Windows 桌面版快速上手
 
@@ -42,8 +42,8 @@ Windows 桌面版需要 Microsoft Edge WebView2 Evergreen Runtime。如果启动
 发行包以 Ubuntu 24.04 x86-64 为构建基线，桌面程序依赖 GTK3 和 WebKitGTK 4.1。在 Ubuntu 24.04 上，运行库为 `libgtk-3-0t64` 和 `libwebkit2gtk-4.1-0`。解压后可直接打开随包提供的样片。
 
 ```sh
-tar -xzf TS-Inspector-v0.4.1-linux-x64.tar.gz
-cd TS-Inspector-v0.4.1-linux-x64
+tar -xzf TS-Inspector-v0.5.0-linux-x64.tar.gz
+cd TS-Inspector-v0.5.0-linux-x64
 "./TS Inspector" samples/timestamps-discontinuity.m3u8
 ```
 
@@ -52,6 +52,10 @@ cd TS-Inspector-v0.4.1-linux-x64
 发行包适用于 macOS 13 及以上的 Apple Silicon 和 Intel Mac。解压桌面 ZIP，双击 `TS Inspector.app`，然后打开随包提供的 `samples/timestamps-discontinuity.m3u8`。
 
 此发行包使用临时签名，尚未经过 Apple 公证。如果 macOS 提示无法验证开发者，请先核对 ZIP 的 SHA-256。确认来自本项目的 GitHub Releases 后，可按 Apple 的说明在「系统设置」→「隐私与安全性」中为本应用选择「仍要打开」。 [Apple 打开应用说明](https://support.apple.com/102445)
+
+## 桌面版语言
+
+在工具栏中可选 **English**、**简体中文**或**跟随系统**。应用会保存语言偏好，切换时会保留当前分析结果。跟随系统模式依次检查 `TS_INSPECTOR_LANG`、`LC_ALL`、`LC_MESSAGES` 和 `LANG`，读取不到支持的语言时使用 WebView 的语言偏好。
 
 ## 可以分析什么
 
@@ -86,6 +90,8 @@ CLI 用 `analyze --json local.m3u8` 导出相同的切片摘要。所有媒体�
 </details>
 
 ## 命令行
+
+在子命令前加 `--lang en` 或 `--lang zh-CN` 可指定 CLI 输出语言。CLI 也会依次读取 `TS_INSPECTOR_LANG`、`LC_ALL`、`LC_MESSAGES` 和 `LANG`，默认使用英文。两种语言使用相同的 JSON 报告格式。
 
 在 macOS 或 Linux 上，解压 CLI 包后进入对应系统和架构的目录。例如 Apple Silicon 使用 `darwin-arm64`，常见的 x64 Linux 使用 `linux-amd64`。将示例中的文件路径和字节偏移替换为自己的分析对象。
 

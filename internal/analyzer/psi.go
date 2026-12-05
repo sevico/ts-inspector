@@ -2,10 +2,11 @@ package analyzer
 
 import (
 	"encoding/binary"
-	"errors"
 	"fmt"
 	"sort"
 	"strings"
+
+	"ts-inspector/internal/locale"
 )
 
 type location struct {
@@ -28,7 +29,7 @@ func (a *sectionAssembler) feed(payload []byte, unitStart bool, where location, 
 		pointer := int(payload[0])
 		if pointer >= len(payload) {
 			a.reset()
-			return errors.New("PSI pointer_field exceeds packet payload")
+			return locale.NewError("PSI pointer_field exceeds packet payload", "PSI 的 pointer_field 超出包载荷范围")
 		}
 		prefix := payload[1 : 1+pointer]
 		if len(a.bytes) > 0 {
@@ -37,7 +38,7 @@ func (a *sectionAssembler) feed(payload []byte, unitStart bool, where location, 
 			}
 			if len(a.bytes) != 0 {
 				a.reset()
-				return errors.New("new PSI section starts before the preceding section is complete")
+				return locale.NewError("new PSI section starts before the preceding section is complete", "上一节 PSI 尚未完成，新的 PSI 节已开始")
 			}
 		}
 		_, err := a.consume(payload[1+pointer:], where, true, table)
@@ -69,7 +70,7 @@ func (a *sectionAssembler) consume(data []byte, where location, allowStart bool,
 		length := int(binary.BigEndian.Uint16(a.bytes[1:3]) & 0x0fff)
 		if length < 4 || length > 1021 {
 			a.reset()
-			return nil, fmt.Errorf("PSI section_length %d is outside 4–1021", length)
+			return nil, locale.Errorf("PSI section_length %d is outside 4–1021", "PSI 的 section_length %d 超出 4–1021 的范围", length)
 		}
 		need := min(3+length-len(a.bytes), len(data))
 		a.bytes = append(a.bytes, data[:need]...)
@@ -126,11 +127,11 @@ func (s *scanner) acceptSection(pid uint16, data []byte, where location) {
 		return
 	}
 	if data[1]&0x80 == 0 {
-		s.addAt("psi_invalid", "warning", valuePtr(pid), where, "section_syntax_indicator is not set")
+		s.addAt("psi_invalid", "warning", valuePtr(pid), where, "section_syntax_indicator is not set", "section_syntax_indicator 未置位")
 		return
 	}
 	if psiCRC(data) != 0 {
-		event := at("psi_crc", "error", valuePtr(pid), where, "PAT/PMT section CRC-32/MPEG-2 mismatch")
+		event := at("psi_crc", "error", valuePtr(pid), where, "PAT/PMT section CRC-32/MPEG-2 mismatch", "PAT 或 PMT 的 CRC-32/MPEG-2 校验不匹配。")
 		event.Expected = fmt.Sprintf("0x%08X", psiCRC(data[:len(data)-4]))
 		event.Actual = fmt.Sprintf("0x%08X", binary.BigEndian.Uint32(data[len(data)-4:]))
 		s.add(event)
@@ -143,13 +144,13 @@ func (s *scanner) acceptSection(pid uint16, data []byte, where location) {
 		err = s.parsePMT(pid, data, where)
 	}
 	if err != nil {
-		s.addAt("psi_invalid", "warning", valuePtr(pid), where, err.Error())
+		s.addAt("psi_invalid", "warning", valuePtr(pid), where, err.Error(), locale.Chinese.ErrorText(err))
 	}
 }
 
 func (s *scanner) parsePAT(data []byte, where location) error {
 	if len(data) < 12 || (len(data)-12)%4 != 0 || data[6] > data[7] {
-		return errors.New("PAT section has an invalid length or section number")
+		return locale.NewError("PAT section has an invalid length or section number", "PAT 节长度或编号无效")
 	}
 	if data[5]&1 == 0 {
 		return nil
@@ -205,7 +206,7 @@ func (s *scanner) parsePAT(data []byte, where location) error {
 
 func (s *scanner) parsePMT(pid uint16, data []byte, where location) error {
 	if len(data) < 16 || data[6] != 0 || data[7] != 0 {
-		return errors.New("PMT section has an invalid length or section number")
+		return locale.NewError("PMT section has an invalid length or section number", "PMT 节长度或编号无效")
 	}
 	number := binary.BigEndian.Uint16(data[3:5])
 	if data[5]&1 == 0 || s.pat.programs[number] != pid {
@@ -214,7 +215,7 @@ func (s *scanner) parsePMT(pid uint16, data []byte, where location) error {
 	end := len(data) - 4
 	pos := 12 + int(binary.BigEndian.Uint16(data[10:12])&0x0fff)
 	if pos > end {
-		return errors.New("PMT program_info_length exceeds section")
+		return locale.NewError("PMT program_info_length exceeds section", "PMT 的 program_info_length 超出节范围")
 	}
 	table := pmt{
 		version: (data[5] >> 1) & 31, pid: pid,
@@ -222,13 +223,13 @@ func (s *scanner) parsePMT(pid uint16, data []byte, where location) error {
 	}
 	for pos < end {
 		if end-pos < 5 {
-			return errors.New("PMT elementary stream header is incomplete")
+			return locale.NewError("PMT elementary stream header is incomplete", "PMT 中的基本流头不完整")
 		}
 		streamType := data[pos]
 		esPID := binary.BigEndian.Uint16(data[pos+1:pos+3]) & 0x1fff
 		next := pos + 5 + int(binary.BigEndian.Uint16(data[pos+3:pos+5])&0x0fff)
 		if next > end {
-			return errors.New("PMT ES_info_length exceeds section")
+			return locale.NewError("PMT ES_info_length exceeds section", "PMT 的 ES_info_length 超出节范围")
 		}
 		kind, codec := streamTypeInfo(streamType)
 		stream := Stream{PID: esPID, Kind: kind, Codec: codec, StreamType: valuePtr(streamType)}
@@ -241,7 +242,7 @@ func (s *scanner) parsePMT(pid uint16, data []byte, where location) error {
 	if previous, seen := s.pmts[number]; seen && previous.pcrPID != table.pcrPID {
 		s.programClockChanged = true
 		s.timestamps.markGroup(int(number), where, "pcr_pid_changed")
-		s.addAt("pcr_pid_changed", "notice", valuePtr(pid), where, "The program's PMT changed its PCR PID.")
+		s.addAt("pcr_pid_changed", "notice", valuePtr(pid), where, "The program's PMT changed its PCR PID.", "当前节目的 PMT 更新了 PCR PID。")
 	}
 	s.pmts[number] = table
 	s.timestamps.updatePrograms(s.pmts)
@@ -282,7 +283,7 @@ func streamTypeInfo(streamType byte) (string, string) {
 func parseDescriptors(data []byte, stream *Stream) error {
 	for len(data) > 0 {
 		if len(data) < 2 || 2+int(data[1]) > len(data) {
-			return errors.New("PMT elementary stream descriptor exceeds its loop")
+			return locale.NewError("PMT elementary stream descriptor exceeds its loop", "PMT 基本流描述符超出描述符循环范围")
 		}
 		end := 2 + int(data[1])
 		descriptor := data[2:end]
@@ -314,7 +315,8 @@ func parseDescriptors(data []byte, stream *Stream) error {
 func (s *scanner) summarizePrograms() {
 	if s.pat.programs == nil {
 		s.add(Event{Code: "pat_missing", Level: "notice", PID: valuePtr(uint16(0)),
-			Detail: "No complete current PAT was found. A standalone HLS segment may rely on an initialization section."})
+			Detail:        "No complete current PAT was found. A standalone HLS segment may rely on an initialization section.",
+			chineseDetail: "未读到完整有效的 PAT。单个 HLS 切片可能依赖清单中的初始化段。"})
 	}
 	numbers := make([]uint16, 0, len(s.pat.programs))
 	for number := range s.pat.programs {
@@ -339,7 +341,8 @@ func (s *scanner) summarizePrograms() {
 			}
 		} else {
 			s.add(Event{Code: "pmt_missing", Level: "notice", PID: valuePtr(pid),
-				Detail: fmt.Sprintf("No current PMT was found for program %d.", number)})
+				Detail:        fmt.Sprintf("No current PMT was found for program %d.", number),
+				chineseDetail: fmt.Sprintf("未读到节目 %d 的有效 PMT。", number)})
 		}
 		s.report.Programs = append(s.report.Programs, program)
 	}

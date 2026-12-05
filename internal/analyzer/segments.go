@@ -3,10 +3,10 @@ package analyzer
 import (
 	"bufio"
 	"context"
-	"errors"
-	"fmt"
 	"maps"
 	"os"
+
+	"ts-inspector/internal/locale"
 )
 
 func (s *scanner) segmentAt(offset int64) *SegmentInfo {
@@ -98,7 +98,7 @@ func AnalyzeSegmentTimestamps(ctx context.Context, input string, index int) (Tim
 		return TimestampReport{}, err
 	}
 	if !source.unchangedThrough(index) {
-		return TimestampReport{}, errors.New("source file changed during analysis; open it again")
+		return TimestampReport{}, locale.NewError("source file changed during analysis; open it again", "源文件在分析期间已更改，请重新打开")
 	}
 	return result, nil
 }
@@ -114,11 +114,11 @@ func (a *Analysis) SegmentTimestamps(ctx context.Context, index int) (TimestampR
 
 func (source *mediaSource) mediaSegment(index int) (*inputPiece, error) {
 	if !source.playlist || index < 1 || index > len(source.pieces) {
-		return nil, fmt.Errorf("segment %d is outside the playlist", index)
+		return nil, locale.Errorf("segment %d is outside the playlist", "切片 %d 超出播放清单范围", index)
 	}
 	piece := &source.pieces[index-1]
 	if piece.Initialization || piece.Error != "" {
-		return nil, errors.New("the selected segment has no readable media timestamps")
+		return nil, locale.NewError("the selected segment has no readable media timestamps", "所选切片没有可读取的媒体时间戳")
 	}
 	return piece, nil
 }
@@ -129,7 +129,7 @@ func (source *mediaSource) scanSegmentTimestamps(ctx context.Context, piece *inp
 	}
 	playlist, err := os.Stat(source.path)
 	if err != nil || !sameSnapshot(source.stamp, playlist) {
-		return TimestampReport{}, errors.New("playlist changed since analysis; open it again")
+		return TimestampReport{}, locale.NewError("playlist changed since analysis; open it again", "播放清单自分析后已更改，请重新打开")
 	}
 	s := newScanner(FileSummary{SizeBytes: piece.StartOffset + piece.Length, PacketCount: piece.firstPacket, PacketSize: PacketSize})
 	// A cut can inherit PAT/PMT from an initialization range or earlier media.
@@ -144,7 +144,8 @@ func (source *mediaSource) scanSegmentTimestamps(ctx context.Context, piece *inp
 	}
 	info, err := os.Stat(piece.path)
 	if err != nil || !sameSnapshot(piece.stamp, info) {
-		return TimestampReport{}, errors.New("segment changed while reading timestamps; open the playlist again")
+		return TimestampReport{}, locale.NewError("segment changed while reading timestamps; open the playlist again",
+			"切片在读取时间戳期间已更改，请重新打开播放清单")
 	}
 	if err := ctx.Err(); err != nil {
 		return TimestampReport{}, err

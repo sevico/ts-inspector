@@ -24,7 +24,8 @@ func main() {
 		AssetServer:      &assetserver.Options{Assets: assets},
 		DragAndDrop:      &options.DragAndDrop{EnableFileDrop: true},
 		OnStartup:        app.startup, OnShutdown: app.shutdown,
-		Bind: []interface{}{app},
+		ErrorFormatter: formatAppError,
+		Bind:           []interface{}{app},
 	})
 	if err != nil {
 		log.Fatal(err)

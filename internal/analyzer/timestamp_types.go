@@ -1,5 +1,7 @@
 package analyzer
 
+import "ts-inspector/internal/locale"
+
 const (
 	timestampRate          = 90000
 	timestampModulus int64 = 1 << 33
@@ -74,6 +76,17 @@ type SegmentInfo struct {
 	TransportErrors  int64                    `json:"transportErrors"`
 	Tracks           map[uint16]*SegmentTrack `json:"tracks,omitempty"`
 	Boundary         *SegmentBoundary         `json:"boundary,omitempty"`
+
+	chineseError string
+}
+
+func (s *SegmentInfo) setError(err error) {
+	s.Error = err.Error()
+	s.chineseError = locale.Chinese.ErrorText(err)
+}
+
+func (s SegmentInfo) ErrorText(language locale.Language) string {
+	return language.Text(s.Error, s.chineseError)
 }
 
 type SegmentClock struct {

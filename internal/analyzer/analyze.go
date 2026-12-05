@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -13,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"ts-inspector/internal/locale"
 )
 
 const maxEvents = 10000
@@ -70,7 +71,7 @@ func Analyze(ctx context.Context, input string, options Options) (*Analysis, err
 		s.report.File.AverageBitrate = valuePtr(float64(source.size) * 8 / *duration)
 	}
 	if !source.unchangedThrough(len(source.pieces)) {
-		return nil, errors.New("source file changed during analysis; open it again")
+		return nil, locale.NewError("source file changed during analysis; open it again", "源文件在分析期间已更改，请重新打开")
 	}
 	s.report.Timestamps = s.timestamps.result(s.report.Streams, source)
 	for index := range s.report.Events {
@@ -131,7 +132,8 @@ func (s *scanner) scanSource(ctx context.Context, source *mediaSource, notify fu
 				segment.Boundary.Status = "declared"
 			}
 			if s.report.File.PacketCount > 0 && piece.Length > 0 {
-				s.addAt("hls_discontinuity", "notice", nil, where, "The local HLS playlist declares EXT-X-DISCONTINUITY at this segment.")
+				s.addAt("hls_discontinuity", "notice", nil, where,
+					"The local HLS playlist declares EXT-X-DISCONTINUITY at this segment.", "本地清单为该切片标注了 EXT-X-DISCONTINUITY。")
 			}
 		} else if gap {
 			s.resetHLSClock(where, "hls_gap")
@@ -150,15 +152,15 @@ func (s *scanner) scanSource(ctx context.Context, source *mediaSource, notify fu
 			if errors.As(err, &fileError) {
 				err = fileError.Err
 			}
-			piece.Error = err.Error()
-			segment.Error = piece.Error
+			piece.setError(err)
+			segment.Error, segment.chineseError = piece.Error, piece.chineseError
 			if segment.Boundary != nil {
 				segment.Boundary.Status = "unavailable"
 				segment.Boundary.DTS = nil
 			}
 			s.report.Partial, s.programClockChanged, gap = true, true, true
 			s.add(Event{
-				Code: "hls_segment_unavailable", Level: "error", Detail: segment.Error,
+				Code: "hls_segment_unavailable", Level: "error", Detail: segment.Error, chineseDetail: segment.chineseError,
 				Source: &PacketSource{Segment: segment.Index, Name: segment.Name, Offset: segment.SourceOffset},
 			})
 		} else if !piece.Initialization {
@@ -231,7 +233,8 @@ func (s *scanner) scan(ctx context.Context, reader *bufio.Reader, base int64, no
 			if len(data) > 0 {
 				s.report.File.TailBytes += int64(len(data))
 				where := location{offset, s.report.File.PacketCount, headerHex(data)}
-				event := at("trailing_bytes", "warning", nil, where, "File ends with an incomplete TS packet or extra bytes.")
+				event := at("trailing_bytes", "warning", nil, where,
+					"File ends with an incomplete TS packet or extra bytes.", "文件以不完整的 TS 包或额外字节结尾。")
 				event.ByteCount = int64(len(data))
 				event.Actual = strconv.Itoa(len(data))
 				event.Expected = strconv.Itoa(PacketSize)
@@ -285,16 +288,16 @@ func (s *scanner) consumePacket(data []byte, offset int64) {
 	}
 	if p.tei {
 		stats.TransportErrors++
-		s.addAt("tei", "error", valuePtr(p.pid), evidence(), "transport_error_indicator is set.")
+		s.addAt("tei", "error", valuePtr(p.pid), evidence(), "transport_error_indicator is set.", "TS 包头的传输错误标志为 1。")
 	}
 	if p.scrambling != 0 {
 		stats.ScrambledPackets++
 		if stats.ScrambledPackets == 1 && p.pid != nullPID {
-			s.addAt("scrambled", "notice", valuePtr(p.pid), evidence(), "Transport packet is marked scrambled.")
+			s.addAt("scrambled", "notice", valuePtr(p.pid), evidence(), "Transport packet is marked scrambled.", "TS 包头的加扰控制字段已置位。")
 		}
 	}
 	if err != nil {
-		s.addAt("packet_invalid", "warning", valuePtr(p.pid), evidence(), err.Error())
+		s.addAt("packet_invalid", "warning", valuePtr(p.pid), evidence(), err.Error(), locale.Chinese.ErrorText(err))
 	}
 	if err != nil || p.tei {
 		s.continuity[p.pid].seen = false
@@ -313,7 +316,8 @@ func (s *scanner) consumePacket(data []byte, offset int64) {
 	cc := s.continuity[p.pid].observe(p, data)
 	if cc.mismatch {
 		stats.ContinuityErrors++
-		event := at("cc_discontinuity", "warning", valuePtr(p.pid), evidence(), "Continuity counter differs from the expected value for this PID.")
+		event := at("cc_discontinuity", "warning", valuePtr(p.pid), evidence(),
+			"Continuity counter differs from the expected value for this PID.", "同一 PID 的连续计数器与预期值不符。")
 		event.Expected = strconv.Itoa(int(cc.expected))
 		event.Actual = strconv.Itoa(int(p.cc))
 		s.add(event)
@@ -333,7 +337,8 @@ func (s *scanner) consumePacket(data []byte, offset int64) {
 		s.observeClock(p, evidence(), binNumber)
 	}
 	if p.discontinuity && s.timestamps.markPID(p.pid, evidence()) {
-		s.addAt("pes_discontinuity", "notice", valuePtr(p.pid), where, "The TS discontinuity indicator starts a new timestamp comparison interval.")
+		s.addAt("pes_discontinuity", "notice", valuePtr(p.pid), where,
+			"The TS discontinuity indicator starts a new timestamp comparison interval.", "TS 包中的不连续标记开启了新的时间戳区间。")
 	}
 	if cc.duplicate || p.scrambling != 0 || !p.hasPayload {
 		return
@@ -356,7 +361,7 @@ func (s *scanner) feedSection(p packet, where location) {
 		s.acceptSection(p.pid, data, start)
 	})
 	if err != nil {
-		s.addAt("psi_invalid", "warning", valuePtr(p.pid), where, err.Error())
+		s.addAt("psi_invalid", "warning", valuePtr(p.pid), where, err.Error(), locale.Chinese.ErrorText(err))
 	}
 }
 
@@ -370,10 +375,12 @@ func (s *scanner) noteSyncLoss(offset, skipped int64, raw []byte, recovered bool
 	s.report.File.SkippedBytes += skipped
 	where := location{offset, s.report.File.PacketCount, headerHex(raw)}
 	detail := "Could not reestablish 188-byte alignment before the end of the file."
+	chinese := "到达文件末尾前未能恢复 188 字节包对齐。"
 	if recovered {
 		detail = "Skipped bytes before recovering 188-byte packet alignment."
+		chinese = "跳过了部分字节，已恢复 188 字节包对齐。"
 	}
-	event := at("sync_loss", "error", nil, where, detail)
+	event := at("sync_loss", "error", nil, where, detail, chinese)
 	event.ByteCount = skipped
 	s.add(event)
 }
@@ -390,15 +397,15 @@ func (s *scanner) finalize() {
 	})
 }
 
-func at(code, level string, pid *uint16, where location, detail string) Event {
+func at(code, level string, pid *uint16, where location, detail, chinese string) Event {
 	return Event{
 		Code: code, Level: level, PID: pid, Detail: detail, HeaderHex: where.header,
-		Offset: valuePtr(where.offset), PacketIndex: valuePtr(where.index),
+		Offset: valuePtr(where.offset), PacketIndex: valuePtr(where.index), chineseDetail: chinese,
 	}
 }
 
-func (s *scanner) addAt(code, level string, pid *uint16, where location, detail string) {
-	s.add(at(code, level, pid, where, detail))
+func (s *scanner) addAt(code, level string, pid *uint16, where location, detail, chinese string) {
+	s.add(at(code, level, pid, where, detail, chinese))
 }
 
 func (s *scanner) add(event Event) {
@@ -442,11 +449,11 @@ func (a *Analysis) IsSource(path string) bool {
 
 func (a *Analysis) InspectEvent(index int) (Evidence, error) {
 	if index < 0 || index >= len(a.Report.Events) {
-		return Evidence{}, fmt.Errorf("event index %d is out of range", index)
+		return Evidence{}, locale.Errorf("event index %d is out of range", "事件索引 %d 超出范围", index)
 	}
 	event := a.Report.Events[index]
 	if event.Offset == nil {
-		return Evidence{}, errors.New("this event has no packet offset")
+		return Evidence{}, locale.NewError("this event has no packet offset", "此事件没有包偏移")
 	}
 	return a.source.inspect(*event.Offset, event.ByteCount, event.Code)
 }

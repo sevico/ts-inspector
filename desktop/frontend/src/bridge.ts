@@ -1,15 +1,17 @@
-import type { Evidence, Progress, Report, TimestampReport } from "./model";
+import type { EvidenceView, Progress, ReportView, TimestampReport } from "./model";
+import type { Language } from "./messages";
 
 interface AppBridge {
-  OpenFile(): Promise<string>;
+  OpenFile(language: Language): Promise<string>;
   InitialPath(): Promise<string>;
-  Analyze(path: string): Promise<Report>;
+  EnvironmentLanguage(): Promise<string>;
+  Analyze(path: string): Promise<ReportView>;
   Cancel(): Promise<void>;
-  InspectEvent(index: number): Promise<Evidence>;
-  InspectTimestamp(pid: number, index: number): Promise<Evidence>;
-  InspectOffset(offset: number): Promise<Evidence>;
+  InspectEvent(index: number): Promise<EvidenceView>;
+  InspectTimestamp(pid: number, index: number): Promise<EvidenceView>;
+  InspectOffset(offset: number): Promise<EvidenceView>;
   SegmentTimestamps(index: number): Promise<TimestampReport>;
-  ExportJSON(): Promise<string>;
+  ExportJSON(language: Language): Promise<string>;
   CopyText(text: string): Promise<void>;
 }
 
@@ -28,10 +30,34 @@ declare global {
 
 export function desktop() {
   const app = window.go?.main?.App;
-  if (!app) throw new Error("请从 TS Inspector 桌面程序打开此界面。");
+  if (!app) throw new Error(JSON.stringify({
+    english: "Open this interface in the TS Inspector desktop app.",
+    chinese: "请从 TS Inspector 桌面程序打开此界面。",
+  } satisfies Problem));
   return app;
 }
 
-export function messageOf(error: unknown) {
-  return error instanceof Error ? error.message : String(error);
+export interface Problem {
+  english: string;
+  chinese: string;
+  code?: string;
+}
+
+export function problemOf(error: unknown): Problem {
+  const message = error instanceof Error ? error.message : String(error);
+  if (message.startsWith("{")) {
+    try {
+      const problem: Partial<Problem> = JSON.parse(message);
+      if (typeof problem.english === "string" && typeof problem.chinese === "string") {
+        return { english: problem.english, chinese: problem.chinese, code: problem.code };
+      }
+    } catch {
+      // Wails and operating system errors can also arrive as plain text.
+    }
+  }
+  return { english: message, chinese: message };
+}
+
+export function problemText(problem: Problem, language: Language) {
+  return language === "zh-CN" ? problem.chinese : problem.english;
 }

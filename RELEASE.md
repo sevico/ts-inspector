@@ -1,5 +1,11 @@
 # 发布与验证
 
+## v0.5.0
+
+- 桌面版支持英文、简体中文和跟随系统。应用保存语言偏好，并在切换时保留当前分析结果。
+- CLI 支持通过 `--lang`、`TS_INSPECTOR_LANG` 或系统 locale 环境变量选择输出语言。JSON 报告保持原有格式。
+- 提供 Windows x64、Linux x64 和 macOS Universal 桌面包，内含 CLI、样片和双语 README。
+
 ## v0.4.1
 
 - 新增 macOS Universal 桌面 ZIP，包含支持 Apple Silicon 和 Intel 的 `.app`、CLI 和样片。系统要求为 macOS 13 及以上。

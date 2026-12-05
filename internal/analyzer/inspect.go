@@ -3,9 +3,10 @@ package analyzer
 import (
 	"context"
 	"encoding/hex"
-	"fmt"
 	"io"
 	"strings"
+
+	"ts-inspector/internal/locale"
 )
 
 // InspectFile reads an exact byte offset so CLI output can reproduce a GUI finding.
@@ -23,13 +24,13 @@ func (a *Analysis) InspectTimestamp(pid uint16, index int) (Evidence, error) {
 			return a.source.inspect(track.Points[index].Offset, 0, "")
 		}
 	}
-	return Evidence{}, fmt.Errorf("timestamp point %d for PID 0x%04X is out of range", index, pid)
+	return Evidence{}, locale.Errorf("timestamp point %d for PID 0x%04X is out of range", "时间戳点 %d 超出 PID 0x%04X 的范围", index, pid)
 }
 
 func (s *mediaSource) inspect(offset, region int64, code string) (Evidence, error) {
 	part := s.at(offset)
 	if part == nil {
-		return Evidence{}, fmt.Errorf("offset %d is outside the input", offset)
+		return Evidence{}, locale.Errorf("offset %d is outside the input", "偏移 %d 超出输入范围", offset)
 	}
 	file, err := part.open()
 	if err != nil {
@@ -54,7 +55,7 @@ func (s *mediaSource) inspect(offset, region int64, code string) (Evidence, erro
 
 func inspectAt(file io.ReaderAt, size, offset, region int64, code string) (Evidence, error) {
 	if offset < 0 || offset >= size {
-		return Evidence{}, fmt.Errorf("offset %d is outside the file", offset)
+		return Evidence{}, locale.Errorf("offset %d is outside the file", "偏移 %d 超出文件范围", offset)
 	}
 	amount := int64(PacketSize)
 	if packetless := code == "sync_loss" || code == "trailing_bytes"; packetless && region > 0 {
@@ -101,6 +102,7 @@ func readPacketView(reader io.ReaderAt, offset, size int64, rawOnly bool) (Packe
 	view.Discontinuity, view.Scrambling = p.discontinuity, p.scrambling
 	if err != nil {
 		view.HeaderProblem = err.Error()
+		view.chineseHeaderProblem = locale.Chinese.ErrorText(err)
 	} else if p.hasPCR {
 		view.PCRTicks = valuePtr(p.pcr)
 	}

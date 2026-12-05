@@ -55,7 +55,8 @@ func (s *scanner) observeClock(p packet, where location, bin int) {
 	}
 	if p.discontinuity && clock.seen && !clock.broken {
 		clock.broken = true
-		s.addAt("pcr_discontinuity", "notice", valuePtr(p.pid), where, "TS discontinuity_indicator on a PCR PID")
+		s.addAt("pcr_discontinuity", "notice", valuePtr(p.pid), where,
+			"TS discontinuity_indicator on a PCR PID", "承载 PCR 的 PID 上出现了不连续标志。")
 	}
 	if !p.hasPCR {
 		return
@@ -68,7 +69,8 @@ func (s *scanner) observeClock(p packet, where location, bin int) {
 	}
 	if clock.seen && !p.discontinuity && (delta < 0 || delta > pcrJumpLimit) {
 		clock.broken = true
-		event := at("pcr_jump", "notice", valuePtr(p.pid), where, "PCR changed abruptly within this file; confirm with the original HLS segments.")
+		event := at("pcr_jump", "notice", valuePtr(p.pid), where,
+			"PCR changed abruptly within this file; confirm with the original HLS segments.", "相邻 PCR 发生明显变化。可结合原始 HLS 切片确认。")
 		event.Actual = fmt.Sprintf("%+.3f s", float64(delta)/pcrFrequency)
 		s.add(event)
 	}

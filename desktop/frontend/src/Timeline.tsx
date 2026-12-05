@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { count, fileSize, pidText, timecode, titleOf } from "./format";
+import { pidText, timecode, useFormat } from "./format";
 import type { EventEntry, TimeBin, Timeline as TimelineData } from "./model";
 import { Icon } from "./Icon";
 
@@ -36,11 +36,8 @@ function tickStep(peak: number, packets: boolean) {
   return packets ? Math.max(1, Math.ceil(step)) : step;
 }
 
-function axisLabel(value: number, timeAxis: boolean) {
-  return timeAxis ? Number(value.toFixed(2)) + " s" : fileSize(Math.round(value));
-}
-
 export function Timeline({ timeline, pid, events, selected, onEvent }: Props) {
+  const { t, count, fileSize, titleOf } = useFormat();
   const [width, setWidth] = useState(700);
   const [hover, setHover] = useState<Point | null>(null);
   const plot = useRef<HTMLDivElement>(null);
@@ -53,6 +50,7 @@ export function Timeline({ timeline, pid, events, selected, onEvent }: Props) {
   }, []);
 
   const timeAxis = timeline.axis === "time";
+  const axisLabel = (value: number) => timeAxis ? Number(value.toFixed(2)) + " s" : fileSize(Math.round(value));
   useEffect(() => setHover(null), [timeline, pid]);
   const points = useMemo(() => timeline.bins.map(bin => binPoint(bin, pid, timeAxis)), [timeline, pid, timeAxis]);
   const left = 50;
@@ -84,15 +82,15 @@ export function Timeline({ timeline, pid, events, selected, onEvent }: Props) {
     }
   }
 
-  const fallback = timeline.fallbackReason === "pcr_discontinuity" ? "PCR 不连续 · 文件偏移" : "文件偏移";
+  const fallback = t(timeline.fallbackReason === "pcr_discontinuity" ? "pcrDiscontinuousOffset" : "fileOffset");
   return (
     <section className="panel timeline-panel" aria-labelledby="timeline-title">
       <div className="panel-heading timeline-heading">
         <div>
-          <h2 id="timeline-title">{timeAxis ? "TS 包码率" : "TS 包分布"}</h2>
-          <p>{timeAxis ? "Mb/s · PCR 相对时间估算" : "包数 / 窗口 · " + fallback}</p>
+          <h2 id="timeline-title">{t(timeAxis ? "tsBitrate" : "tsDistribution")}</h2>
+          <p>{timeAxis ? t("pcrTimeEstimate") : t("packetsPerWindow", { axis: fallback })}</p>
         </div>
-        <span className="series-tag"><span />{pid === null ? "全部 PID" : pidText(pid)}</span>
+        <span className="series-tag"><span />{pid === null ? t("allPIDs") : pidText(pid)}</span>
       </div>
       <div ref={plot} className="plot"
         onPointerMove={event => {
@@ -102,7 +100,7 @@ export function Timeline({ timeline, pid, events, selected, onEvent }: Props) {
         }}
         onPointerLeave={() => setHover(null)}>
         <svg className="plot-svg" height={height} viewBox={"0 0 " + width + " " + height} role="img"
-          aria-label={timeAxis ? "按 PCR 估算时间绘制的 TS 码率图" : "按文件偏移绘制的 TS 包数图"}>
+          aria-label={t(timeAxis ? "bitrateChart" : "distributionChart")}>
           {Array.from({ length: tickCount + 1 }, (_, i) => {
             const value = step * i;
             return <g key={i}><line className="chart-grid" x1={left} y1={y(value)} x2={right} y2={y(value)} />
@@ -113,7 +111,7 @@ export function Timeline({ timeline, pid, events, selected, onEvent }: Props) {
           {Array.from({ length: xTickCount + 1 }, (_, i) => {
             const value = i * maxX / xTickCount;
             return <g key={i}><line className="chart-grid chart-grid-vertical" x1={x(value)} y1={top} x2={x(value)} y2={bottom} />
-              <text className="chart-label" x={x(value)} y={bottom + 23} textAnchor="middle">{axisLabel(value, timeAxis)}</text></g>;
+              <text className="chart-label" x={x(value)} y={bottom + 23} textAnchor="middle">{axisLabel(value)}</text></g>;
           })}
           {points.length > 0 && <>
             <path className="chart-fill" d={series + " V " + bottom + " H " + left + " Z"} />
@@ -128,17 +126,17 @@ export function Timeline({ timeline, pid, events, selected, onEvent }: Props) {
           return <button key={entry.index} type="button" className="chart-pin"
             data-level={entry.event.level} aria-pressed={selected === entry.index}
             style={{ left: x(value), top: point ? clamp(y(point.value), top + 3, bottom - 3) : bottom }}
-            title={titleOf(entry.event)} aria-label={titleOf(entry.event) + " " + axisLabel(value, timeAxis)}
+            title={titleOf(entry.event)} aria-label={titleOf(entry.event) + " " + axisLabel(value)}
             onClick={() => onEvent(entry.index)}><span /></button>;
         })}
         {hover && <div className="plot-tooltip mono" style={{ left: clamp(x(hover.from) + 12, 6, width - 156) }}>
           <span>{timeAxis ? timecode(hover.from) : fileSize(hover.from)}</span>
-          <strong>{timeAxis ? hover.value.toFixed(3) + " Mb/s" : count(hover.value) + " 包"}</strong>
+          <strong>{timeAxis ? hover.value.toFixed(3) + " Mb/s" : t("packetCount", { count: count(hover.value) })}</strong>
         </div>}
       </div>
       <div className="chart-foot">
         <Icon name="crosshair" size={14} />
-        <span>{timeAxis ? "按文件窗口统计 TS 包字节，包含封装开销" : "切换 PID 可查看该流在文件中的分布"}</span>
+        <span>{t(timeAxis ? "bitrateFootnote" : "distributionFootnote")}</span>
         {timeline.pcrPid !== undefined && timeAxis && <span className="mono chart-clock">PCR {pidText(timeline.pcrPid)}</span>}
       </div>
     </section>

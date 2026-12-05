@@ -2,8 +2,8 @@ package analyzer
 
 import (
 	"bytes"
-	"errors"
-	"fmt"
+
+	"ts-inspector/internal/locale"
 )
 
 const pcrModulus = (1 << 33) * 300
@@ -24,7 +24,7 @@ type packet struct {
 
 func parsePacket(data []byte) (packet, error) {
 	if len(data) != PacketSize || data[0] != 0x47 {
-		return packet{}, errors.New("not a complete 188-byte TS packet")
+		return packet{}, locale.NewError("not a complete 188-byte TS packet", "需要完整的 188 字节 TS 包")
 	}
 
 	control := (data[3] >> 4) & 3
@@ -34,7 +34,7 @@ func parsePacket(data []byte) (packet, error) {
 		scrambling: data[3] >> 6, hasPayload: control&1 != 0, hasAdaptation: control&2 != 0,
 	}
 	if control == 0 {
-		return p, errors.New("adaptation_field_control is reserved (0)")
+		return p, locale.NewError("adaptation_field_control is reserved (0)", "adaptation_field_control 使用了保留值 (0)")
 	}
 	payloadStart := 4
 	if p.hasAdaptation {
@@ -42,20 +42,20 @@ func parsePacket(data []byte) (packet, error) {
 		payloadStart += length + 1
 		if payloadStart > PacketSize || (p.hasPayload && payloadStart == PacketSize) ||
 			(!p.hasPayload && payloadStart != PacketSize) {
-			return p, fmt.Errorf("adaptation field length %d conflicts with payload flag", length)
+			return p, locale.Errorf("adaptation field length %d conflicts with payload flag", "自适应字段长度 %d 与载荷标志冲突", length)
 		}
 		if length > 0 {
 			flags := data[5]
 			p.discontinuity = flags&0x80 != 0
 			if flags&0x10 != 0 {
 				if length < 7 {
-					return p, errors.New("PCR flag is set but the PCR field is incomplete")
+					return p, locale.NewError("PCR flag is set but the PCR field is incomplete", "PCR 标志已置位，但 PCR 字段不完整")
 				}
 				base := int64(data[6])<<25 | int64(data[7])<<17 | int64(data[8])<<9 |
 					int64(data[9])<<1 | int64(data[10]>>7)
 				extension := int64(data[10]&1)<<8 | int64(data[11])
 				if extension >= 300 {
-					return p, fmt.Errorf("invalid PCR extension %d", extension)
+					return p, locale.Errorf("invalid PCR extension %d", "无效的 PCR 扩展值 %d", extension)
 				}
 				p.hasPCR = true
 				p.pcr = base*300 + extension

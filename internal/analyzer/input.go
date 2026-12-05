@@ -3,9 +3,9 @@ package analyzer
 import (
 	"bufio"
 	"context"
-	"errors"
-	"fmt"
 	"io"
+
+	"ts-inspector/internal/locale"
 )
 
 const syncWindow = 32 * 1024
@@ -78,7 +78,7 @@ func detectLayout(data []byte, endOfFile bool) (layout, error) {
 			}
 		}
 	}
-	return layout{}, errors.New("could not find aligned MPEG-TS packets in the first 32 KiB")
+	return layout{}, locale.NewError("could not find aligned MPEG-TS packets in the first 32 KiB", "在前 32 KiB 内找不到对齐的 MPEG-TS 包")
 }
 
 func probeLayout(reader *bufio.Reader) (layout, error) {
@@ -91,7 +91,8 @@ func probeLayout(reader *bufio.Reader) (layout, error) {
 		return layout{}, err
 	}
 	if detected.stride != PacketSize {
-		return layout{}, fmt.Errorf("detected %d-byte transport packets; this version supports 188-byte MPEG-TS", detected.stride)
+		return layout{}, locale.Errorf("detected %d-byte transport packets; this version supports 188-byte MPEG-TS",
+			"检测到 %d 字节的传输包，当前版本支持 188 字节的 MPEG-TS 包", detected.stride)
 	}
 	return detected, nil
 }

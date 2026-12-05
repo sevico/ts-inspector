@@ -8,23 +8,23 @@ The desktop app and command-line tool share a Go parser. Analysis and report gen
 
 ## Download
 
-The current release is `v0.4.1`. [Release notes](https://github.com/sevico/ts-inspector/releases/tag/v0.4.1) · [All releases](https://github.com/sevico/ts-inspector/releases)
+The current release is `v0.5.0`. [Release notes](https://github.com/sevico/ts-inspector/releases/tag/v0.5.0) · [All releases](https://github.com/sevico/ts-inspector/releases)
 
 | Platform | Package contents | Download |
 | --- | --- | --- |
-| Windows x64 | Portable desktop app, CLI, and sample media | [Windows ZIP](https://github.com/sevico/ts-inspector/releases/download/v0.4.1/TS-Inspector-v0.4.1-windows-x64.zip) |
-| Linux x64 | Desktop app, CLI, and sample media | [Linux desktop TAR.GZ](https://github.com/sevico/ts-inspector/releases/download/v0.4.1/TS-Inspector-v0.4.1-linux-x64.tar.gz) |
-| macOS Universal | Desktop app and CLI for Apple Silicon and Intel, plus sample media | [macOS desktop ZIP](https://github.com/sevico/ts-inspector/releases/download/v0.4.1/TS-Inspector-v0.4.1-macOS-universal.zip) |
-| macOS and Linux | CLI for amd64 and arm64 on both systems | [CLI TAR.GZ](https://github.com/sevico/ts-inspector/releases/download/v0.4.1/TS-Inspector-v0.4.1-macOS-Linux-CLI.tar.gz) |
-| Source | Go parser, desktop source, sample media, and distribution licenses | [Source ZIP](https://github.com/sevico/ts-inspector/releases/download/v0.4.1/TS-Inspector-v0.4.1-source.zip) |
+| Windows x64 | Portable desktop app, CLI, and sample media | [Windows ZIP](https://github.com/sevico/ts-inspector/releases/download/v0.5.0/TS-Inspector-v0.5.0-windows-x64.zip) |
+| Linux x64 | Desktop app, CLI, and sample media | [Linux desktop TAR.GZ](https://github.com/sevico/ts-inspector/releases/download/v0.5.0/TS-Inspector-v0.5.0-linux-x64.tar.gz) |
+| macOS Universal | Desktop app and CLI for Apple Silicon and Intel, plus sample media | [macOS desktop ZIP](https://github.com/sevico/ts-inspector/releases/download/v0.5.0/TS-Inspector-v0.5.0-macOS-universal.zip) |
+| macOS and Linux | CLI for amd64 and arm64 on both systems | [CLI TAR.GZ](https://github.com/sevico/ts-inspector/releases/download/v0.5.0/TS-Inspector-v0.5.0-macOS-Linux-CLI.tar.gz) |
+| Source | Go parser, desktop source, sample media, and distribution licenses | [Source ZIP](https://github.com/sevico/ts-inspector/releases/download/v0.5.0/TS-Inspector-v0.5.0-source.zip) |
 
-The checksum file lists SHA-256 hashes for the release packages. The build record includes the source commit, tool versions, and check results. [SHA256SUMS.txt](https://github.com/sevico/ts-inspector/releases/download/v0.4.1/SHA256SUMS.txt) · [BUILD-INFO.json](https://github.com/sevico/ts-inspector/releases/download/v0.4.1/BUILD-INFO.json)
+The checksum file lists SHA-256 hashes for the release packages. The build record includes the source commit, tool versions, and check results. [SHA256SUMS.txt](https://github.com/sevico/ts-inspector/releases/download/v0.5.0/SHA256SUMS.txt) · [BUILD-INFO.json](https://github.com/sevico/ts-inspector/releases/download/v0.5.0/BUILD-INFO.json)
 
 ## Windows x64 desktop quick start
 
 1. Extract the portable package and double-click `TS Inspector.exe`. If Windows reports a missing WebView2 Runtime, follow the [installation instructions](#install-webview2-runtime).
-2. Click **打开文件** (Open File) or drag in a `.ts` or `.m3u8` file. Try the bundled `samples/timestamps-discontinuity.m3u8` to see an HLS timeline with a declared discontinuity.
-3. Review stream parameters in the overview. Select **PTS / DTS** or **码率与包** (Bitrate and Packets), filter by PID, and click a plotted sample or event to inspect the underlying packet. Use **导出 JSON** (Export JSON) to save the report.
+2. Click **Open file** or drag in a `.ts` or `.m3u8` file. Try the bundled `samples/timestamps-discontinuity.m3u8` to see an HLS timeline with a declared discontinuity.
+3. Review stream parameters in the overview. Select **PTS / DTS** or **Bitrate and packets**, filter by PID, and click a plotted sample or event to inspect the underlying packet. Use **Export JSON** to save the report.
 
 ![TS Inspector showing stream parameters and PTS/DTS across a discontinuity in the bundled HLS sample](docs/images/hls-timestamps.jpg)
 
@@ -42,8 +42,8 @@ Open `TS Inspector.exe` again after installation. [Microsoft WebView2 downloads]
 The desktop package is built on Ubuntu 24.04 x86-64 and uses GTK3 and WebKitGTK 4.1. On Ubuntu 24.04, the runtime packages are `libgtk-3-0t64` and `libwebkit2gtk-4.1-0`. Extract the archive and open the bundled sample.
 
 ```sh
-tar -xzf TS-Inspector-v0.4.1-linux-x64.tar.gz
-cd TS-Inspector-v0.4.1-linux-x64
+tar -xzf TS-Inspector-v0.5.0-linux-x64.tar.gz
+cd TS-Inspector-v0.5.0-linux-x64
 "./TS Inspector" samples/timestamps-discontinuity.m3u8
 ```
 
@@ -52,6 +52,10 @@ cd TS-Inspector-v0.4.1-linux-x64
 The universal package supports Apple Silicon and Intel Macs running macOS 13 or later. Extract the ZIP, double-click `TS Inspector.app`, and open the bundled `samples/timestamps-discontinuity.m3u8`.
 
 This release uses an ad hoc signature and has no Apple notarization. If macOS reports that it cannot verify the developer, check the ZIP's SHA-256 against the release checksum. Once you have verified the download, follow Apple's instructions to select **Open Anyway** for this app in **System Settings → Privacy & Security**. [Apple's instructions for opening apps](https://support.apple.com/102445)
+
+## Desktop language
+
+Choose **English**, **简体中文**, or **Follow system** from the toolbar. The app remembers your choice and keeps the current analysis when you switch. Follow system checks `TS_INSPECTOR_LANG`, `LC_ALL`, `LC_MESSAGES`, and `LANG`, then uses the WebView's language preference if it finds no supported language.
 
 ## What you can inspect
 
@@ -86,6 +90,8 @@ The boundary check compares DTS observations for the same PID across adjacent se
 </details>
 
 ## Command line
+
+Use `--lang en` or `--lang zh-CN` before a command to choose the display language. The CLI otherwise checks `TS_INSPECTOR_LANG`, then `LC_ALL`, `LC_MESSAGES`, and `LANG`, and defaults to English. JSON reports use the same format in either language.
 
 On macOS or Linux, extract the CLI archive and enter the directory for your OS and architecture. For example, use `darwin-arm64` on Apple Silicon or `linux-amd64` on x64 Linux. Substitute your own file paths and packet offset in these examples.
 

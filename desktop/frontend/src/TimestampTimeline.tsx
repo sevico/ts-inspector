@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { count, fileSize, hex, kindName, pidText, signedMilliseconds } from "./format";
+import { hex, pidText, signedMilliseconds, useFormat } from "./format";
 import { Icon } from "./Icon";
 import type { SegmentInfo, TimestampPoint, TimestampReport, TimestampTrack } from "./model";
 
@@ -40,6 +40,7 @@ function nearestPoint(points: TimestampPoint[], offset: number) {
 }
 
 export function TimestampTimeline({ timestamps, segments, size, startOffset, highlightedSegment, pid, selected, onSelect, focusOffset }: Props) {
+  const { t, fileSize } = useFormat();
   const surface = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(720);
   useEffect(() => {
@@ -79,7 +80,7 @@ export function TimestampTimeline({ timestamps, segments, size, startOffset, hig
     if (!segment.initialization && !segment.error) mark(segment.startOffset, Boolean(segment.discontinuity), segment.name);
   }
   for (const epoch of timestamps.epochs) {
-    if (epoch.reason !== "initial") mark(epoch.startOffset, true, epoch.reason === "suspected_reset" ? "疑似重置" : "时钟断点");
+    if (epoch.reason !== "initial") mark(epoch.startOffset, true, t(epoch.reason === "suspected_reset" ? "suspectedReset" : "clockDiscontinuity"));
   }
   const positions = [...marks.values()];
   const highlight = highlightedSegment && !highlightedSegment.error && highlightedSegment.length > 0
@@ -92,13 +93,13 @@ export function TimestampTimeline({ timestamps, segments, size, startOffset, hig
     <section className="panel timestamp-panel" aria-labelledby="timestamp-title">
       <div className="panel-heading timestamp-heading">
         <div>
-          <h2 id="timestamp-title">{startOffset === undefined ? "PTS / DTS 时间戳" : "切片 PTS / DTS"}</h2>
-          <p>{startOffset === undefined ? "横轴为字节偏移" : "横轴为相对切片起点的字节位置"} · 纵轴为各时钟区间的相对秒数</p>
+          <h2 id="timestamp-title">{t(startOffset === undefined ? "ptsDtsTimestamps" : "segmentPtsDts")}</h2>
+          <p>{t(startOffset === undefined ? "timestampAxes" : "segmentTimestampAxes")}</p>
         </div>
-        <div className="timestamp-legend" aria-label="轨迹图例">
+        <div className="timestamp-legend" aria-label={t("trackLegend")}>
           <span><i className="timestamp-legend-pts" />PTS</span>
           <span><i className="timestamp-legend-dts" />DTS</span>
-          {positions.some(mark => mark.break) && <span><i className="timestamp-legend-break" />断点</span>}
+          {positions.some(mark => mark.break) && <span><i className="timestamp-legend-break" />{t("clockBreak")}</span>}
         </div>
       </div>
       <div ref={surface} className="timestamp-surface">
@@ -111,15 +112,15 @@ export function TimestampTimeline({ timestamps, segments, size, startOffset, hig
               {fileSize(offset - start)}
             </text>)}
           </svg>
-        </> : <div className="panel-placeholder"><Icon name="crosshair" size={22} />当前范围未读到 PES 时间戳</div>}
+        </> : <div className="panel-placeholder"><Icon name="crosshair" size={22} />{t("noTimestamps")}</div>}
       </div>
       {pairs.length > 0 && <div className="timestamp-pairs">
         <div className="timestamp-pair-heading">
-          <h3>音画起始 PTS 差</h3><span>同节目 · 同时钟区间 · 正值表示音频较晚</span>
+          <h3>{t("avStartOffset")}</h3><span>{t("avStartOffsetHelp")}</span>
         </div>
         <div className="timestamp-pair-list">
           {pairs.map(row => <div key={[row.epoch, row.audioPid, row.videoPid].join(":")} className="timestamp-pair">
-            <span>区间 {row.epoch} · <span className="mono">{pidText(row.audioPid)} − {pidText(row.videoPid)}</span></span>
+            <span>{t("interval", { number: row.epoch })} · <span className="mono">{pidText(row.audioPid)} − {pidText(row.videoPid)}</span></span>
             <strong className="mono">{signedMilliseconds(row.deltaTicks, timestamps.clockHz)}</strong>
           </div>)}
         </div>
@@ -147,6 +148,7 @@ function TrackChart({ track, width, size, start, x, y, scaleRight, yTicks, xTick
   selectedOffset?: number;
   onSelect: (selection: TimestampSelection) => void;
 }) {
+  const { t, count, kindName } = useFormat();
   const [hovered, setHovered] = useState<number | null>(null);
   const current = selected?.pid === track.pid ? selected.index : null;
 
@@ -177,10 +179,10 @@ function TrackChart({ track, width, size, start, x, y, scaleRight, yTicks, xTick
           {kindName(track.kind)} <span className="mono">{pidText(track.pid)}</span></strong>
         <span className="subtle mono">
           {count(track.ptsCount)} PTS · {count(track.dtsCount)} DTS
-          {track.points.length < track.ptsCount && " · 图上 " + count(track.points.length) + " 点"}
+          {track.points.length < track.ptsCount && t("plottedSamples", { count: count(track.points.length) })}
         </span>
       </div>
-      <button className="timestamp-plot" type="button" aria-label={kindName(track.kind) + " " + pidText(track.pid) + " 时间戳，方向键选择样本"}
+      <button className="timestamp-plot" type="button" aria-label={t("selectTimestamp", { kind: kindName(track.kind), pid: pidText(track.pid) })}
         onPointerMove={event => setHovered(pointForPointer(event.clientX, event.currentTarget))}
         onPointerLeave={() => setHovered(null)}
         onClick={event => choose(event.detail > 0 ? pointForPointer(event.clientX, event.currentTarget) : current ?? 0)}

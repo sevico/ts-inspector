@@ -296,12 +296,14 @@ func (s *scanner) compareDTS(pid uint16, where location, track *timestampTrackSt
 		slices.Sort(values)
 		limit = max(timestampRate/2, 6*values[len(values)/2])
 	}
-	var code, detail string
+	var code, detail, chinese string
 	switch {
 	case delta < 0:
 		code, detail = "dts_regression", "Decode timestamp moved backwards within the observed clock sequence."
+		chinese = "处理正常回绕后，同一 PID 的解码时间戳向后跳变。"
 	case !track.afterMissingDTS && delta > limit:
 		code, detail = "dts_gap", "Adjacent observed decode timestamps exceeded the recent cadence limit."
+		chinese = "相邻已记录的 DTS 间隔超过当前参考值。"
 	case !track.afterMissingDTS && delta > 0:
 		if len(track.intervals) == 9 {
 			copy(track.intervals, track.intervals[1:])
@@ -314,7 +316,7 @@ func (s *scanner) compareDTS(pid uint16, where location, track *timestampTrackSt
 		return
 	}
 	track.intervals = track.intervals[:0]
-	event := at(code, "notice", valuePtr(pid), where, detail)
+	event := at(code, "notice", valuePtr(pid), where, detail, chinese)
 	event.Actual = fmt.Sprintf("%+.3f ms", float64(delta)*1000/timestampRate)
 	if code == "dts_gap" {
 		event.Expected = fmt.Sprintf("≤ %.3f ms", float64(limit)*1000/timestampRate)

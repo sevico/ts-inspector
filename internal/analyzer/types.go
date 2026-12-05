@@ -1,7 +1,9 @@
 package analyzer
 
+import "ts-inspector/internal/locale"
+
 const (
-	Version    = "0.4.1"
+	Version    = "0.5.0"
 	PacketSize = 188
 	nullPID    = 0x1fff
 )
@@ -94,6 +96,12 @@ type Event struct {
 	ByteCount   int64              `json:"byteCount,omitempty"`
 	Source      *PacketSource      `json:"source,omitempty"`
 	Timestamp   *TimestampEvidence `json:"timestamp,omitempty"`
+
+	chineseDetail string
+}
+
+func (e Event) DetailText(language locale.Language) string {
+	return language.Text(e.Detail, e.chineseDetail)
 }
 
 type Timeline struct {
@@ -154,6 +162,12 @@ type PacketView struct {
 	PCRTicks      *int64        `json:"pcrTicks,omitempty"`
 	HeaderProblem string        `json:"headerProblem,omitempty"`
 	Source        *PacketSource `json:"source,omitempty"`
+
+	chineseHeaderProblem string
+}
+
+func (p PacketView) HeaderProblemText(language locale.Language) string {
+	return language.Text(p.HeaderProblem, p.chineseHeaderProblem)
 }
 
 func valuePtr[T any](value T) *T {

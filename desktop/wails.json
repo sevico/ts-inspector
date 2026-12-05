@@ -9,7 +9,7 @@
   "wailsjsdir": "./frontend",
   "info": {
     "productName": "TS Inspector",
-    "productVersion": "0.4.1",
+    "productVersion": "0.5.0",
     "comments": "Local MPEG-TS analyzer"
   }
 }

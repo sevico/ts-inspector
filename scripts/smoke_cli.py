@@ -17,7 +17,8 @@ def smoke(executable: Path, samples: Path, version: str) -> None:
     samples = samples.resolve()
     with TemporaryDirectory(prefix="ts-inspector-smoke-") as scratch:
         search_path = Path(os.environ["SystemRoot"]) / "System32" if os.name == "nt" else Path(scratch)
-        env = dict(os.environ, PATH=str(search_path))
+        env = dict(os.environ, PATH=str(search_path), TS_INSPECTOR_LANG="en")
+        chinese_env = dict(env, TS_INSPECTOR_LANG="zh-CN")
         for tool in ("ffmpeg", "ffprobe", "ffplay"):
             if shutil.which(tool, path=str(search_path)):
                 raise RuntimeError(f"{tool} is available in the smoke-test PATH")
@@ -49,6 +50,16 @@ def smoke(executable: Path, samples: Path, version: str) -> None:
 
         playlist = samples / "timestamps-discontinuity.m3u8"
         report = analyze(playlist)
+        assert run("--lang=zh-CN", "analyze", "--json", playlist) == report
+        summary = subprocess.check_output([executable, "analyze", playlist], env=chinese_env, cwd=scratch,
+                                          timeout=60, encoding="utf-8")
+        assert "平均 TS 码率" in summary and "已声明断点" in summary
+        chinese_help = subprocess.check_output([executable, "analyze", "--help"], env=chinese_env, cwd=scratch,
+                                               timeout=60, encoding="utf-8")
+        assert "analyze 用法" in chinese_help and "输出 JSON 报告" in chinese_help
+        help_text = subprocess.check_output([executable, "--lang", "en", "analyze", "--help"],
+                                            env=chinese_env, cwd=scratch, timeout=60, encoding="utf-8")
+        assert "Usage of analyze" in help_text
         assert report["file"]["durationSource"] == "hls" and report["file"]["durationSeconds"] == 12
         assert report["eventCounts"] == {"hls_discontinuity": 1}
         assert [epoch["reason"] for epoch in report["timestamps"]["epochs"]] == ["initial", "hls_discontinuity"]
@@ -58,6 +69,7 @@ def smoke(executable: Path, samples: Path, version: str) -> None:
         assert (last["pts"], last["dts"], last["offset"]) == (666000, 662400, 0x1C8238)
         assert last["source"] == {"segment": 2, "name": "segment_00.ts", "offset": 0xE33E4}
         evidence = run("packet", "--offset", str(last["offset"]), playlist)
+        assert run("--lang", "zh-CN", "packet", "--offset", str(last["offset"]), playlist) == evidence
         assert evidence["selected"]["source"] == last["source"]
         assert evidence["selected"]["pid"] == 0x100
         first_segment, second_segment = report["segments"]
@@ -66,6 +78,7 @@ def smoke(executable: Path, samples: Path, version: str) -> None:
         assert second_segment["boundary"]["status"] == "declared"
         assert second_segment["tracks"]["256"]["lastDts"]["ticks"] == last["dts"]
         detail = run("timestamps", "--segment", "2", playlist)
+        assert run("--lang", "zh-CN", "timestamps", "--segment", "2", playlist) == detail
         assert detail["tracks"][0]["ptsCount"] == 150
         assert detail["tracks"][0]["points"][-1]["source"] == last["source"]
 
@@ -98,6 +111,13 @@ def smoke(executable: Path, samples: Path, version: str) -> None:
             assert unavailable["partial"] and unavailable["file"]["packetCount"] == packets
             assert unavailable["eventCounts"]["hls_segment_unavailable"] == 1
             assert result.returncode == 1 and b"no readable HLS media segments" in result.stderr
+
+        localized_failure = subprocess.run(
+            [executable, "analyze", "--json", unavailable_path],
+            env=chinese_env, cwd=scratch, timeout=60, capture_output=True,
+        )
+        assert json.loads(localized_failure.stdout) == unavailable
+        assert localized_failure.returncode == 1 and "没有可读取的 HLS 媒体切片".encode("utf-8") in localized_failure.stderr
 
         skipped = run("analyze", "--json", "--no-probe", playlist)
         assert skipped["probe"] == {"state": "disabled", "source": "native"}

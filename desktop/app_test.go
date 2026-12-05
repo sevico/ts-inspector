@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -8,6 +9,16 @@ import (
 
 	"ts-inspector/internal/analyzer"
 )
+
+func TestFormatAppErrorCancellation(t *testing.T) {
+	var problem map[string]string
+	if err := json.Unmarshal([]byte(formatAppError(context.Canceled).(string)), &problem); err != nil {
+		t.Fatal(err)
+	}
+	if problem["code"] != "analysis_canceled" || problem["english"] != "Analysis canceled" || problem["chinese"] != "分析已取消" {
+		t.Fatalf("unexpected cancellation data: %+v", problem)
+	}
+}
 
 func TestSaveJSONReplacesReport(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "分析报告.json")

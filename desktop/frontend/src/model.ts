@@ -16,6 +16,12 @@ export interface Report {
   events: Diagnostic[];
 }
 
+export interface ReportView {
+  report: Report;
+  chineseEventDetails?: string[];
+  chineseSegmentErrors?: Record<number, string>;
+}
+
 interface FileSummary {
   name: string;
   sizeBytes: number;
@@ -181,6 +187,11 @@ export interface Evidence {
   selected: PacketView;
   previous?: PacketView;
   next?: PacketView;
+}
+
+export interface EvidenceView {
+  evidence: Evidence;
+  chineseHeaderProblems?: Partial<Record<"selected" | "previous" | "next", string>>;
 }
 
 export interface PacketView {

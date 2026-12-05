@@ -69,6 +69,7 @@ svg { display: inline-block; flex: 0 0 auto; vertical-align: middle; }
 .button.primary:enabled:hover { background: var(--accent-strong); border-color: var(--accent-strong); }
 .button.small { min-height: 29px; font-size: 12px; padding-inline: 9px; gap: 6px; }
 .button.ghost { background: transparent; }
+.language-select { font-family: inherit; color-scheme: dark; }
 .app-body { display: grid; grid-template-columns: 216px minmax(0, 1fr); min-height: calc(100vh - 64px); }
 .sidebar {
   position: sticky;

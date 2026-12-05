@@ -195,7 +195,7 @@ def build_candidate(output):
             run(*scan, "-mode", "binary", binary, cwd=desktop)
 
         cli_notices = third_party_notices(desktop, windows_cli)
-        documents = {name: (project / name).read_bytes() for name in ("README.md", "RELEASE.md", "LICENSE")}
+        documents = {name: (project / name).read_bytes() for name in ("README.md", "README.zh-CN.md", "RELEASE.md", "LICENSE")}
         windows_zip = files / f"{prefix}-windows-x64.zip"
         windows_contents = {
             windows_app.name: windows_app.read_bytes(), windows_cli.name: windows_cli.read_bytes(),
@@ -286,7 +286,7 @@ def build_linux_candidate(output):
         cli = stage / "ts-inspector-cli"
         run("go", "build", "-trimpath", "-buildvcs=false", "-o", cli, "./cmd/ts-inspector", cwd=project,
             env=dict(ENV, CGO_ENABLED="0"))
-        documents = {name: (project / name).read_bytes() for name in ("README.md", "RELEASE.md", "LICENSE")}
+        documents = {name: (project / name).read_bytes() for name in ("README.md", "README.zh-CN.md", "RELEASE.md", "LICENSE")}
         documents["THIRD-PARTY-NOTICES.txt"] = third_party_notices(desktop, app, include_web=True)
         samples = sample_assets(project / "samples")
         prefix = f"TS-Inspector-v{version}-linux-x64"
@@ -377,7 +377,7 @@ def build_macos_candidate(output):
         run("lipo", "-create", "-output", cli, *slices)
         run("codesign", "--force", "--sign", "-", cli)
 
-        for name in ("README.md", "RELEASE.md", "LICENSE"):
+        for name in ("README.md", "README.zh-CN.md", "RELEASE.md", "LICENSE"):
             shutil.copyfile(project / name, contents / name)
         (contents / "THIRD-PARTY-NOTICES.txt").write_bytes(third_party_notices(desktop, executable, include_web=True))
         samples = contents / "samples"

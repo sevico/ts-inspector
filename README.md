@@ -18,13 +18,20 @@ TS Inspector 是面向多媒体工程师的本地 MPEG-TS 分析工具。用它�
 
 ## Windows 桌面版快速上手
 
-1. 解压 Windows 便携包，双击 `TS Inspector.exe`。
+1. 解压 Windows 便携包，双击 `TS Inspector.exe`。如果启动提示缺少 WebView2 Runtime，请先[安装运行时](#安装-webview2-runtime)。
 2. 点「打开文件」或拖入 `.ts`、`.m3u8`。第一次可以试用随包提供的 `samples/timestamps-discontinuity.m3u8`，查看带声明断点的 HLS 时间轴。
 3. 在总览查看流参数。切换到「PTS / DTS」或「码率与包」，按 PID 筛选，点选曲线样本或异常事件以检查原始包。「导出 JSON」可保存分析结果。
 
-如果应用提示缺少 WebView2 Runtime，安装 Microsoft Edge WebView2 Evergreen Runtime 后重新打开。[Microsoft WebView2 下载页](https://developer.microsoft.com/microsoft-edge/webview2/#download-section)
-
 ![TS Inspector 桌面版显示 HLS 样片的音视频参数和跨切片断点的 PTS/DTS 曲线](docs/images/hls-timestamps.jpg)
+
+### 安装 WebView2 Runtime
+
+Windows 桌面版需要 Microsoft Edge WebView2 Evergreen Runtime。如果启动提示缺少运行时或版本过低，可以用下面任一种方式安装。
+
+- **联网安装**。下载并运行 `MicrosoftEdgeWebview2Setup.exe`。安装程序会联网下载并安装运行时。[微软联网安装程序](https://go.microsoft.com/fwlink/p/?LinkId=2124703)
+- **离线安装**。在联网电脑下载 x64 版 Evergreen Standalone Installer，将 `MicrosoftEdgeWebView2RuntimeInstallerX64.exe` 复制到目标 Windows x64 电脑，再双击运行。[微软 x64 离线安装程序](https://go.microsoft.com/fwlink/p/?LinkId=2124701)
+
+安装完成后，重新打开 `TS Inspector.exe`。[Microsoft WebView2 下载页](https://developer.microsoft.com/en-us/microsoft-edge/webview2/#download-section)
 
 ## 可以分析什么
 

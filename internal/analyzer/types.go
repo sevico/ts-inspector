@@ -1,7 +1,7 @@
 package analyzer
 
 const (
-	Version    = "0.4.0-dev"
+	Version    = "0.4.0"
 	PacketSize = 188
 	nullPID    = 0x1fff
 )

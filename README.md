@@ -6,15 +6,16 @@ TS Inspector 是面向多媒体工程师的本地 MPEG-TS 分析工具。用它�
 
 ## 下载
 
-当前公开版本为发布候选版 `v0.3.2-rc.1`。下表的发行包可直接下载，无需登录 GitHub。[v0.3.2-rc.1 发布说明](https://github.com/sevico/ts-inspector/releases/tag/v0.3.2-rc.1) · [GitHub Releases](https://github.com/sevico/ts-inspector/releases)
+当前版本为 `v0.4.0`。下表的发行包可直接从 GitHub 下载。[v0.4.0 发布说明](https://github.com/sevico/ts-inspector/releases/tag/v0.4.0) · [GitHub Releases](https://github.com/sevico/ts-inspector/releases)
 
 | 平台 | 发行包内容 | 下载 |
 | --- | --- | --- |
-| Windows x64 | 便携桌面应用、CLI 和测试样片 | [下载 Windows ZIP](https://github.com/sevico/ts-inspector/releases/download/v0.3.2-rc.1/TS-Inspector-v0.3.2-rc.1-windows-x64.zip) |
-| macOS 和 Linux | 命令行工具，两个系统均提供 amd64 和 arm64 | [下载 CLI TAR.GZ](https://github.com/sevico/ts-inspector/releases/download/v0.3.2-rc.1/TS-Inspector-v0.3.2-rc.1-macOS-Linux-CLI.tar.gz) |
-| 源码 | Go 解析器、桌面应用源码、样片和分发许可证 | [下载源码 ZIP](https://github.com/sevico/ts-inspector/releases/download/v0.3.2-rc.1/TS-Inspector-v0.3.2-rc.1-source.zip) |
+| Windows x64 | 便携桌面应用、CLI 和测试样片 | [下载 Windows ZIP](https://github.com/sevico/ts-inspector/releases/download/v0.4.0/TS-Inspector-v0.4.0-windows-x64.zip) |
+| Linux x64 | 桌面应用、CLI 和测试样片 | [下载 Linux 桌面 TAR.GZ](https://github.com/sevico/ts-inspector/releases/download/v0.4.0/TS-Inspector-v0.4.0-linux-x64.tar.gz) |
+| macOS 和 Linux | 命令行工具，两个系统均提供 amd64 和 arm64 | [下载 CLI TAR.GZ](https://github.com/sevico/ts-inspector/releases/download/v0.4.0/TS-Inspector-v0.4.0-macOS-Linux-CLI.tar.gz) |
+| 源码 | Go 解析器、桌面应用源码、样片和分发许可证 | [下载源码 ZIP](https://github.com/sevico/ts-inspector/releases/download/v0.4.0/TS-Inspector-v0.4.0-source.zip) |
 
-校验清单包含发行包的 SHA-256，构建记录包含源码提交、工具版本和检查结果。[下载 SHA256SUMS.txt](https://github.com/sevico/ts-inspector/releases/download/v0.3.2-rc.1/SHA256SUMS.txt) · [下载 BUILD-INFO.json](https://github.com/sevico/ts-inspector/releases/download/v0.3.2-rc.1/BUILD-INFO.json)
+校验清单包含发行包的 SHA-256，构建记录包含源码提交、工具版本和检查结果。[下载 SHA256SUMS.txt](https://github.com/sevico/ts-inspector/releases/download/v0.4.0/SHA256SUMS.txt) · [下载 BUILD-INFO.json](https://github.com/sevico/ts-inspector/releases/download/v0.4.0/BUILD-INFO.json)
 
 ## Windows 桌面版快速上手
 
@@ -33,6 +34,16 @@ Windows 桌面版需要 Microsoft Edge WebView2 Evergreen Runtime。如果启动
 
 安装完成后，重新打开 `TS Inspector.exe`。[Microsoft WebView2 下载页](https://developer.microsoft.com/en-us/microsoft-edge/webview2/#download-section)
 
+## Linux x64 桌面版快速上手
+
+发行包以 Ubuntu 24.04 x86-64 为构建基线，桌面程序依赖 GTK3 和 WebKitGTK 4.1。在 Ubuntu 24.04 上，运行库为 `libgtk-3-0t64` 和 `libwebkit2gtk-4.1-0`。解压后可直接打开随包提供的样片。
+
+```sh
+tar -xzf TS-Inspector-v0.4.0-linux-x64.tar.gz
+cd TS-Inspector-v0.4.0-linux-x64
+"./TS Inspector" samples/timestamps-discontinuity.m3u8
+```
+
 ## 可以分析什么
 
 - **文件和节目概览。** 查看文件大小、估算时长、码率、PAT/PMT 节目结构、各 PID 的流类型与包计数。
@@ -42,7 +53,7 @@ Windows 桌面版需要 Microsoft Edge WebView2 Evergreen Runtime。如果启动
 
 适用输入为明文、188 字节包长的 MPEG-TS，以及引用本地 MPEG-TS 切片的 HLS 媒体清单。移动清单时请保留与切片的相对路径。支持 `EXT-X-DISCONTINUITY`、`EXT-X-BYTERANGE` 和本地 TS `EXT-X-MAP`。
 
-### 本地 HLS 切片诊断（0.4.0 开发版）
+### 本地 HLS 切片诊断
 
 打开本地 M3U8 后使用「HLS 切片」查看媒体序号、清单时长、各 PID 的首末 PTS/DTS 与 CC、TEI 计数。点选切片可查看它的事件和独立重扫的时间戳图。图中点选时间戳可定位同一份报告里的聚合偏移和源切片包。
 

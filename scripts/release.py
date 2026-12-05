@@ -1,4 +1,4 @@
-"""Build and verify a local TS Inspector candidate from a committed checkout."""
+"""Build, assemble, and verify TS Inspector release archives."""
 
 import argparse
 from datetime import datetime, timezone
@@ -8,6 +8,7 @@ import io
 import json
 import os
 from pathlib import Path
+import platform
 import re
 import shutil
 import subprocess
@@ -115,6 +116,10 @@ def write_cli_archive(path, cli, documents, timestamp):
     contents = [(f"{platform}-{arch}/ts-inspector", binary.read_bytes(), 0o755)
                 for (platform, arch), binary in cli.items()]
     contents += [(name, data, 0o644) for name, data in documents.items()]
+    write_tar_archive(path, contents, timestamp)
+
+
+def write_tar_archive(path, contents, timestamp):
     with path.open("wb") as file, gzip.GzipFile(filename="", mode="wb", fileobj=file, mtime=timestamp) as stream:
         with tarfile.open(fileobj=stream, mode="w") as archive:
             for name, data, mode in contents:
@@ -123,31 +128,49 @@ def write_cli_archive(path, cli, documents, timestamp):
                 archive.addfile(entry, io.BytesIO(data))
 
 
-def build_candidate(output):
-    require(os.name == "nt", "The Windows desktop candidate must be built on Windows")
+def release_inputs(output):
     require(not output.exists(), f"Output directory already exists: {output}")
     require(not run("git", "status", "--porcelain", "--untracked-files=all", capture=True).strip(),
             "Commit the source inputs before building a candidate")
     commit = run("git", "rev-parse", "HEAD", capture=True).strip()
     timestamp = int(run("git", "show", "-s", "--format=%ct", commit, capture=True).strip())
     require(WAILS in run("wails", "version", capture=True), f"Install Wails CLI {WAILS}")
+    return commit, timestamp
+
+
+def stage_source(stage, commit):
+    source_zip = stage / "source.zip"
+    run("git", "archive", "--format=zip", "--prefix=ts-inspector/", "-o", source_zip, commit)
+    with zipfile.ZipFile(source_zip) as archive:
+        archive.extractall(stage)
+    project = stage / "ts-inspector"
+    version = json.loads((project / "desktop" / "frontend" / "package.json").read_text(encoding="utf-8"))["version"]
+    core = (project / "internal/analyzer/types.go").read_text(encoding="utf-8")
+    require(re.search(r'\bVersion\s*=\s*"' + re.escape(version) + r'"', core), "CLI and desktop versions differ")
+    return source_zip, project, version
+
+
+def write_manifest(directory, info):
+    record = directory / "BUILD-INFO.json"
+    record.write_text(json.dumps(info, indent=2) + "\n", encoding="utf-8")
+    hashes = {**info["artifacts"], record.name: digest(record)}
+    (directory / "SHA256SUMS.txt").write_text(
+        "".join(f"{sha}  {name}\n" for name, sha in sorted(hashes.items())), encoding="ascii",
+    )
+
+
+def build_candidate(output):
+    require(os.name == "nt", "The Windows desktop candidate must be built on Windows")
+    commit, timestamp = release_inputs(output)
 
     with TemporaryDirectory(prefix="ts-release-", dir=ROOT.parent) as temp:
         stage = Path(temp)
         files = stage / "artifacts"
         files.mkdir()
-        source_zip = stage / "source.zip"
-        run("git", "archive", "--format=zip", "--prefix=ts-inspector/", "-o", source_zip, commit)
-        with zipfile.ZipFile(source_zip) as archive:
-            archive.extractall(stage)
-
-        project = stage / "ts-inspector"
+        source_zip, project, version = stage_source(stage, commit)
         desktop = project / "desktop"
         frontend = desktop / "frontend"
-        version = json.loads((frontend / "package.json").read_text(encoding="utf-8"))["version"]
         prefix = f"TS-Inspector-v{version}"
-        core = (project / "internal/analyzer/types.go").read_text(encoding="utf-8")
-        require(re.search(r'\bVersion\s*=\s*"' + re.escape(version) + r'"', core), "CLI and desktop versions differ")
 
         run("go", "test", "./...", cwd=project)
         run("wails", "build", "-nocolour", "-trimpath", "-webview2", "error", cwd=desktop)
@@ -202,10 +225,7 @@ def build_candidate(output):
                        "goProductionSourceScan": "pass", "goBinaryScans": "pass", "windowsCLISmoke": "pass"},
             "crossCompiledCLI": [f"{platform}/{arch}" for platform, arch in TARGETS],
         }
-        (files / "BUILD-INFO.json").write_text(json.dumps(info, indent=2) + "\n", encoding="utf-8")
-        (files / "SHA256SUMS.txt").write_text(
-            "".join(f"{digest(path)}  {path.name}\n" for path in sorted(files.iterdir())), encoding="ascii",
-        )
+        write_manifest(files, info)
         verify_candidate(files)
         shutil.copytree(files, output)
         print(f"Candidate {version} at {output}", flush=True)
@@ -237,13 +257,119 @@ def verify_candidate(directory):
                 magic = file.read(4)
             expected_magic = b"\x7fELF" if platform == "linux" else b"\xcf\xfa\xed\xfe"
             require(magic == expected_magic, f"Wrong executable format for {platform}/{arch}")
+    if "linuxDesktop" in info:
+        linux = info["linuxDesktop"]
+        require((linux["version"], linux["sourceCommit"]) == (info["version"], info["sourceCommit"]),
+                "Linux desktop source or version differs from the release")
+        require(names.get(linux["archive"]) == linux["archiveSHA256"], "Missing Linux desktop checksum")
+        verify_linux_archive(directory, linux)
     print(f"Verified {info['version']} archives and hashes against source {info['sourceCommit']}", flush=True)
+    return info
+
+
+def build_linux_candidate(output):
+    require(platform.system() == "Linux" and platform.machine() == "x86_64",
+            "The Linux x64 desktop package requires an x86-64 Linux builder")
+    commit, timestamp = release_inputs(output)
+    with TemporaryDirectory(prefix="ts-linux-release-", dir=ROOT.parent) as temp:
+        stage = Path(temp)
+        _, project, version = stage_source(stage, commit)
+        desktop = project / "desktop"
+        run("go", "test", "./...", cwd=project)
+        run("wails", "build", "-nocolour", "-trimpath", "-tags", "webkit2_41", cwd=desktop)
+        run("go", "test", "-tags", "webkit2_41", "./...", cwd=desktop)
+
+        app = desktop / "build" / "bin" / "TS Inspector"
+        cli = stage / "ts-inspector-cli"
+        run("go", "build", "-trimpath", "-buildvcs=false", "-o", cli, "./cmd/ts-inspector", cwd=project,
+            env=dict(ENV, CGO_ENABLED="0"))
+        documents = {name: (project / name).read_bytes() for name in ("README.md", "RELEASE.md", "LICENSE")}
+        documents["THIRD-PARTY-NOTICES.txt"] = third_party_notices(desktop, app, include_web=True)
+        samples = sample_assets(project / "samples")
+        prefix = f"TS-Inspector-v{version}-linux-x64"
+        contents = [(f"{prefix}/{name}", data, 0o644) for name, data in sorted(documents.items())]
+        contents += [(f"{prefix}/samples/{name}", data, 0o644) for name, data in sorted(samples.items())]
+        contents += [(f"{prefix}/TS Inspector", app.read_bytes(), 0o755),
+                     (f"{prefix}/ts-inspector", cli.read_bytes(), 0o755)]
+        files = stage / "artifacts"
+        files.mkdir()
+        package = files / f"{prefix}.tar.gz"
+        write_tar_archive(package, contents, timestamp)
+
+        with tarfile.open(package, "r:gz") as archive:
+            archive.extractall(stage / "linux", filter="data")
+        extracted = stage / "linux" / prefix
+        smoke(extracted / "ts-inspector", extracted / "samples", version)
+        info = {
+            "version": version, "sourceCommit": commit, "platform": "linux/amd64",
+            "tools": {"go": GO, "wails": WAILS, "node": run("node", "--version", capture=True).strip()},
+            "archive": package.name, "archiveSHA256": digest(package),
+            "desktopSHA256": digest(app), "cliSHA256": digest(cli),
+            "checks": {"goTests": "pass", "desktopGoTests": "pass", "linuxCLISmoke": "pass"},
+        }
+        (files / "LINUX-BUILD-INFO.json").write_text(json.dumps(info, indent=2) + "\n", encoding="utf-8")
+        verify_linux_candidate(files)
+        shutil.copytree(files, output)
+        print(f"Linux desktop {version} at {output}", flush=True)
+
+
+def verify_linux_archive(directory, info):
+    prefix = f"TS-Inspector-v{info['version']}-linux-x64"
+    require(info["platform"] == "linux/amd64" and info["archive"] == f"{prefix}.tar.gz",
+            "Unexpected Linux desktop target")
+    package = directory / info["archive"]
+    require(digest(package) == info["archiveSHA256"], "Linux desktop archive hash mismatch")
+    with tarfile.open(package, "r:gz") as archive:
+        require(all(not MEDIA_DEPENDENCY.match(Path(name).name) for name in archive.getnames()),
+                "FFmpeg files in Linux desktop archive")
+        for name, field in (("TS Inspector", "desktopSHA256"), ("ts-inspector", "cliSHA256")):
+            member = archive.getmember(f"{prefix}/{name}")
+            require(member.isfile() and member.mode == 0o755, f"Invalid executable entry: {name}")
+            with archive.extractfile(member) as file:
+                binary = file.read()
+            require(binary.startswith(b"\x7fELF\x02\x01") and binary[18:20] == b"\x3e\x00",
+                    f"Wrong executable format for Linux x64: {name}")
+            require(digest(binary) == info[field], f"Linux executable hash mismatch: {name}")
+
+
+def verify_linux_candidate(directory):
+    info = json.loads((directory / "LINUX-BUILD-INFO.json").read_text(encoding="utf-8"))
+    verify_linux_archive(directory, info)
+    print(f"Verified Linux desktop {info['version']} from source {info['sourceCommit']}", flush=True)
+    return info
+
+
+def assemble_release(windows_directory, linux_directory, output):
+    require(not output.exists(), f"Output directory already exists: {output}")
+    info = verify_candidate(windows_directory)
+    linux = verify_linux_candidate(linux_directory)
+    require((linux["version"], linux["sourceCommit"]) == (info["version"], info["sourceCommit"]),
+            "Windows and Linux artifacts must be built from the same source and version")
+    with TemporaryDirectory(prefix="ts-release-assembly-", dir=output.parent) as temp:
+        staged = Path(temp) / "release"
+        shutil.copytree(windows_directory, staged)
+        shutil.copyfile(linux_directory / linux["archive"], staged / linux["archive"])
+        info["artifacts"][linux["archive"]] = linux["archiveSHA256"]
+        info["linuxDesktop"] = linux
+        write_manifest(staged, info)
+        verify_candidate(staged)
+        staged.rename(output)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("build", "verify"))
-    parser.add_argument("directory", type=Path)
+    commands = parser.add_subparsers(dest="action", required=True)
+    for action, function in (("build", build_candidate), ("verify", verify_candidate),
+                             ("build-linux", build_linux_candidate), ("verify-linux", verify_linux_candidate)):
+        command = commands.add_parser(action)
+        command.add_argument("directory", type=Path)
+        command.set_defaults(function=function)
+    assemble = commands.add_parser("assemble")
+    assemble.add_argument("windows", type=Path)
+    assemble.add_argument("linux", type=Path)
+    assemble.add_argument("output", type=Path)
     args = parser.parse_args()
-    action = build_candidate if args.action == "build" else verify_candidate
-    action(args.directory.resolve())
+    if args.action == "assemble":
+        assemble_release(args.windows.resolve(), args.linux.resolve(), args.output.resolve())
+    else:
+        args.function(args.directory.resolve())

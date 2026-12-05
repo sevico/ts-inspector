@@ -1,4 +1,10 @@
-# 发布候选包
+# 发布与验证
+
+## v0.4.0
+
+- 新增 Linux x64 桌面发行包，包含桌面程序、CLI 和样片。
+- 本地 HLS 报告增加逐切片 PTS/DTS、边界和缺片诊断。单片时间戳查询继承 PAT/PMT，并读取截至目标片的媒体数据。
+- 所有 HLS 媒体片均不可用时，CLI 输出诊断报告并返回退出码 `1`。
 
 ## v0.3.2-rc.1
 
@@ -8,7 +14,7 @@
 
 ## 本地构建与校验
 
-从干净的 Git 提交在 Windows x64 上运行。候选脚本固定 Go 1.27.4、Wails CLI v2.14.0 和 govulncheck v1.10.0。安装 Python 3.11 或以上以及 Node.js 24.4.1 后执行以下命令。
+从干净的 Git 提交在 Windows x64 上运行。打包脚本固定 Go 1.27.4、Wails CLI v2.14.0 和 govulncheck v1.10.0。安装 Python 3.11 或以上以及 Node.js 24.4.1 后执行以下命令。
 
 ```powershell
 go install github.com/wailsapp/wails/v2/cmd/wails@v2.14.0
@@ -24,9 +30,21 @@ python scripts/release.py verify ../ts-inspector-candidate
 python3 scripts/smoke_cli.py /path/to/ts-inspector
 ```
 
+在 Ubuntu 24.04 x86-64 上安装 GCC、pkg-config、GTK3 和 WebKitGTK 4.1 开发包。使用同一源码提交、Go 1.27.4、Wails CLI v2.14.0、Python 3.13 和 Node.js 24.4.1 构建 Linux 桌面包。
+
+```sh
+python3 scripts/release.py build-linux ../ts-inspector-linux
+python3 scripts/release.py verify-linux ../ts-inspector-linux
+```
+
 ## GitHub Actions 构建
 
-在 GitHub 的 Actions 中运行 **Build release from tag**，填写与源码版本一致的 Git 标签。运行结果中的归档包含三个发行包、`BUILD-INFO.json` 和 `SHA256SUMS.txt`。下载后用 `scripts/release.py verify` 校验即可用于创建 Release 草稿。
+在 GitHub Actions 中运行 **Build release from tag**，填写与源码版本一致的 Git 标签。下载 Windows 与 CLI 构建产物和 Linux 桌面构建产物。合并命令校验两个产物的源码提交和版本，并生成覆盖四个发行包的构建记录与校验清单。
+
+```sh
+python3 scripts/release.py assemble ./windows-artifact ./linux-artifact ./release
+python3 scripts/release.py verify ./release
+```
 
 ## Windows 实机验收
 

@@ -1,0 +1,74 @@
+name: Build release from tag
+run-name: Build TS Inspector ${{ inputs.tag }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Version tag to build
+        required: true
+        default: v0.3.2-rc.1
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: windows-2025
+    timeout-minutes: 40
+    steps:
+      - name: Validate version tag
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          if ($env:RELEASE_TAG -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$') {
+            throw 'Enter a version tag such as v0.3.2-rc.1'
+          }
+      - uses: actions/checkout@v6
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: "1.27.4"
+          cache-dependency-path: |
+            go.sum
+            desktop/go.sum
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24.4.1"
+          cache: npm
+          cache-dependency-path: desktop/frontend/package-lock.json
+      - name: Install the pinned Wails CLI
+        shell: pwsh
+        run: |
+          go install github.com/wailsapp/wails/v2/cmd/wails@v2.14.0
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Join-Path (go env GOPATH) 'bin' | Add-Content $env:GITHUB_PATH
+      - name: Build and verify release archives
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          $version = (Get-Content -LiteralPath desktop/frontend/package.json -Raw | ConvertFrom-Json).version
+          if ("v$version" -cne $env:RELEASE_TAG) { throw 'The source version does not match the tag' }
+          $directory = Join-Path $env:RUNNER_TEMP 'ts-inspector-release'
+          python scripts/release.py build $directory
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/release.py verify $directory
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $info = Get-Content -LiteralPath (Join-Path $directory 'BUILD-INFO.json') -Raw | ConvertFrom-Json
+          if ($info.sourceCommit -ne (git rev-parse HEAD).Trim()) { throw 'The build record does not match the checked-out source' }
+      - name: Upload verified release archives
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: TS-Inspector-${{ inputs.tag }}-release
+          path: ${{ runner.temp }}/ts-inspector-release
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7

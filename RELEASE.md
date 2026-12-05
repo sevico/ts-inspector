@@ -24,6 +24,10 @@ python scripts/release.py verify ../ts-inspector-candidate
 python3 scripts/smoke_cli.py /path/to/ts-inspector
 ```
 
+## GitHub Actions 构建
+
+在 GitHub 的 Actions 中运行 **Build release from tag**，填写与源码版本一致的 Git 标签。运行结果中的归档包含三个发行包、`BUILD-INFO.json` 和 `SHA256SUMS.txt`。下载后用 `scripts/release.py verify` 校验即可用于创建 Release 草稿。
+
 ## Windows 实机验收
 
 1. 校验候选包和桌面 EXE 的 SHA-256。解压到新目录，从只含系统目录的 PATH 启动，并确认程序和系统搜索目录中没有 FFmpeg 工具或共享库。

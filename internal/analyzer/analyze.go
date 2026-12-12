@@ -34,6 +34,7 @@ type scanner struct {
 	timestamps          timestampScan
 	codecs              codecScan
 	source              *mediaSource
+	runs                []packetRun
 	scanningPrefix      bool
 }
 
@@ -46,6 +47,7 @@ func Analyze(ctx context.Context, input string, options Options) (*Analysis, err
 	s := newScanner(FileSummary{Name: filepath.Base(source.path), SizeBytes: source.size, PacketSize: PacketSize})
 	if !options.SkipProbe {
 		s.codecs.tracks = make(map[uint16]*codecTrack)
+		s.codecs.source = source
 	}
 	notify := func(phase string, bytes int64) {
 		if options.OnProgress != nil {
@@ -56,23 +58,28 @@ func Analyze(ctx context.Context, input string, options Options) (*Analysis, err
 	if err := s.scanSource(ctx, source, notify); err != nil {
 		return nil, err
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	s.summarizePrograms()
+	var codecFindings []Event
+	s.report.Streams, s.report.Probe, codecFindings = s.codecs.summarize(s.report.Streams, source)
+	for _, finding := range codecFindings {
+		s.add(finding)
+	}
+	s.checkSegmentDurations()
 	s.finishTimeline()
 	if s.report.File.DurationSeconds == nil && source.duration > 0 {
 		s.report.File.DurationSeconds = valuePtr(source.duration)
 		s.report.File.DurationSource = "hls"
 	}
-
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	s.report.Streams, s.report.Probe = s.codecs.summarize(s.report.Streams, source)
 	if duration := s.report.File.DurationSeconds; duration != nil && *duration > 0 && !s.report.Partial {
 		s.report.File.AverageBitrate = valuePtr(float64(source.size) * 8 / *duration)
 	}
 	if !source.unchangedThrough(len(source.pieces)) {
 		return nil, locale.NewError("source file changed during analysis; open it again", "源文件在分析期间已更改，请重新打开")
 	}
+	source.runs = s.runs
 	s.report.Timestamps = s.timestamps.result(s.report.Streams, source)
 	for index := range s.report.Events {
 		event := &s.report.Events[index]
@@ -206,12 +213,13 @@ func (s *scanner) scan(ctx context.Context, reader *bufio.Reader, base int64, no
 		return err
 	}
 	offset := base + int64(detected.start)
-	if detected.start > 0 {
+		if detected.start > 0 {
 		raw, err := reader.Peek(min(detected.start, 4))
 		if err != nil {
 			return err
 		}
 		s.noteSyncLoss(base, int64(detected.start), raw, true)
+		s.codecs.disruptAll(base)
 		s.clearPacketHistory()
 		if _, err := reader.Discard(detected.start); err != nil {
 			return err
@@ -253,6 +261,7 @@ func (s *scanner) scan(ctx context.Context, reader *bufio.Reader, base int64, no
 				return err
 			}
 			s.noteSyncLoss(offset, skipped, firstBytes, recovered)
+			s.codecs.disruptAll(offset)
 			offset += skipped
 			s.clearPacketHistory()
 			if !recovered {
@@ -272,6 +281,9 @@ func (s *scanner) consumePacket(data []byte, offset int64) {
 	p, err := parsePacket(data)
 	packetIndex := s.report.File.PacketCount
 	s.report.File.PacketCount++
+	if !s.scanningPrefix {
+		s.runs = appendPacketRun(s.runs, packetIndex, offset)
+	}
 
 	stats := &s.stats[p.pid]
 	stats.PID = p.pid
@@ -303,7 +315,7 @@ func (s *scanner) consumePacket(data []byte, offset int64) {
 		s.continuity[p.pid].seen = false
 		s.resetSection(p.pid)
 		delete(s.timestamps.pending, p.pid)
-		s.codecs.resetPID(p.pid)
+		s.codecs.disruptPID(p.pid, offset)
 		return
 	}
 	if p.hasPayload {
@@ -325,7 +337,11 @@ func (s *scanner) consumePacket(data []byte, offset int64) {
 	if cc.mismatch || p.discontinuity || p.scrambling != 0 {
 		s.resetSection(p.pid)
 		delete(s.timestamps.pending, p.pid)
-		s.codecs.resetPID(p.pid)
+		if cc.mismatch || p.scrambling != 0 {
+			s.codecs.disruptPID(p.pid, offset)
+		} else {
+			s.codecs.resetPID(p.pid)
+		}
 	}
 	if p.hasPCR {
 		stats.PCRSamples++

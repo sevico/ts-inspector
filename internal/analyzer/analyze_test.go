@@ -114,6 +114,16 @@ func TestSyncRecoveryTailAndOffsets(t *testing.T) {
 	if cc.Code != "cc_discontinuity" || *cc.Offset != 6*PacketSize+3 || *cc.PacketIndex != 6 {
 		t.Fatalf("packet index and absolute byte offset disagree: %+v", cc)
 	}
+	if evidence.Selected.PacketIndex != nil || evidence.Next.PacketIndex == nil || *evidence.Next.PacketIndex != 4 {
+		t.Fatalf("unexpected sync packet numbering: selected=%v next=%v", evidence.Selected.PacketIndex, evidence.Next.PacketIndex)
+	}
+	pkt4, err := result.InspectPacket(4)
+	if err != nil || pkt4.Selected.Offset != 4*PacketSize+3 || pkt4.Selected.PacketIndex == nil || *pkt4.Selected.PacketIndex != 4 {
+		t.Fatalf("InspectPacket after sync loss failed: %+v, %v", pkt4, err)
+	}
+	if _, err := result.InspectPacket(8); err == nil {
+		t.Fatal("InspectPacket accepted an out-of-range packet index")
+	}
 }
 
 func TestPCRWrapAndReset(t *testing.T) {

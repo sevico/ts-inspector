@@ -3,11 +3,16 @@ package analyzer
 import (
 	"bufio"
 	"context"
+	"fmt"
 	"maps"
+	"math"
 	"os"
+	"slices"
 
 	"ts-inspector/internal/locale"
 )
+
+const minDurationSampleCount = 10
 
 func (s *scanner) segmentAt(offset int64) *SegmentInfo {
 	if s.source != nil {
@@ -29,19 +34,104 @@ func (s *scanner) recordSegmentTimestamp(pid uint16, kind string, point Timestam
 	clock := SegmentClock{Ticks: point.PTS, Offset: point.Offset, PacketIndex: point.PacketIndex}
 	track := segment.Tracks[pid]
 	if track == nil {
-		track = &SegmentTrack{Kind: kind, FirstPTS: clock}
+		track = &SegmentTrack{
+			Kind: kind, FirstPTS: clock,
+			firstEpoch: point.Epoch, minRelativePTS: point.RelativePTS, maxRelativePTS: point.RelativePTS,
+		}
 		segment.Tracks[pid] = track
+	} else if point.Epoch != track.firstEpoch {
+		track.multiEpoch = true
+	} else {
+		track.minRelativePTS = min(track.minRelativePTS, point.RelativePTS)
+		track.maxRelativePTS = max(track.maxRelativePTS, point.RelativePTS)
 	}
 	track.PTSCount++
 	track.LastPTS = clock
-	if point.DTS != nil {
+	if point.DTS != nil && point.RelativeDTS != nil {
 		clock.Ticks = *point.DTS
 		if track.DTSCount == 0 {
 			track.FirstDTS, track.LastDTS = valuePtr(clock), valuePtr(clock)
+			track.firstRelativeDTS = *point.RelativeDTS
 		}
 		*track.LastDTS = clock
+		if !track.multiEpoch {
+			track.lastRelativeDTS = *point.RelativeDTS
+		}
 		track.DTSCount++
 	}
+}
+
+func (s *scanner) checkSegmentDurations() {
+	if len(s.report.Segments) == 0 {
+		return
+	}
+	kinds := make(map[uint16]string, len(s.report.Streams))
+	for _, stream := range s.report.Streams {
+		kinds[stream.PID] = stream.Kind
+	}
+	nextByPrev := make(map[int]*SegmentInfo, len(s.report.Segments))
+	for i := range s.report.Segments {
+		seg := &s.report.Segments[i]
+		if seg.Boundary != nil {
+			nextByPrev[seg.Boundary.PreviousSegment] = seg
+		}
+	}
+	for i := range s.report.Segments {
+		segment := &s.report.Segments[i]
+		if segment.Initialization || segment.Error != "" || segment.DeclaredDuration == nil || len(segment.Tracks) == 0 {
+			continue
+		}
+		pid, track := selectDurationTrack(segment.Tracks, kinds)
+		if track == nil {
+			continue
+		}
+		observedTicks := (track.maxRelativePTS - track.minRelativePTS) * track.PTSCount / (track.PTSCount - 1)
+		if next := nextByPrev[segment.Index]; next != nil && next.Boundary.Status == "continuous" &&
+			track.FirstDTS != nil && track.LastDTS != nil {
+			for _, boundaryDTS := range next.Boundary.DTS {
+				if boundaryDTS.PID == pid && boundaryDTS.Issue == "" && boundaryDTS.DeltaTicks > 0 {
+					candidate := (track.lastRelativeDTS - track.firstRelativeDTS) + boundaryDTS.DeltaTicks
+					if candidate > 0 {
+						observedTicks = candidate
+					}
+					break
+				}
+			}
+		}
+		observedSeconds := float64(observedTicks) / timestampRate
+		declared := *segment.DeclaredDuration
+		if math.Abs(observedSeconds-declared) <= max(0.75, 0.20*declared) {
+			continue
+		}
+		where := location{offset: track.FirstPTS.Offset, index: track.FirstPTS.PacketIndex}
+		event := at("hls_duration_mismatch", "warning", valuePtr(pid), where,
+			"Observed segment timestamp duration differs from the playlist EXTINF declaration.",
+			"切片实测时间戳时长与播放清单 EXTINF 声明值明显不符。")
+		event.Expected = fmt.Sprintf("%.3f s", declared)
+		event.Actual = fmt.Sprintf("%.3f s", observedSeconds)
+		s.add(event)
+	}
+}
+
+func selectDurationTrack(tracks map[uint16]*SegmentTrack, streamKinds map[uint16]string) (uint16, *SegmentTrack) {
+	pids := make([]uint16, 0, len(tracks))
+	for pid := range tracks {
+		pids = append(pids, pid)
+	}
+	slices.Sort(pids)
+	for _, wanted := range [...]string{"video", "audio"} {
+		for _, pid := range pids {
+			track := tracks[pid]
+			kind := track.Kind
+			if declared := streamKinds[pid]; declared == "video" || declared == "audio" {
+				kind = declared
+			}
+			if kind == wanted && !track.multiEpoch && track.PTSCount >= minDurationSampleCount {
+				return pid, track
+			}
+		}
+	}
+	return 0, nil
 }
 
 func (s *scanner) recordSegmentBoundary(pid uint16, previous, offset, delta int64, issue string, missingDTS bool) {

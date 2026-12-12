@@ -103,6 +103,13 @@ type SegmentTrack struct {
 	LastPTS  SegmentClock  `json:"lastPts"`
 	FirstDTS *SegmentClock `json:"firstDts,omitempty"`
 	LastDTS  *SegmentClock `json:"lastDts,omitempty"`
+
+	firstEpoch      int
+	multiEpoch      bool
+	minRelativePTS  int64
+	maxRelativePTS  int64
+	firstRelativeDTS int64
+	lastRelativeDTS  int64
 }
 
 type SegmentBoundary struct {

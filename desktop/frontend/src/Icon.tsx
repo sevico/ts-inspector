@@ -10,6 +10,8 @@ const icons: Record<string, ReactNode> = {
   grid: <><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></>,
   chevron: <path d="m9 6 6 6-6 6"/>,
   back: <path d="m15 6-6 6 6 6"/>,
+  first: <><path d="m17 6-6 6 6 6"/><path d="M7 6v12"/></>,
+  last: <><path d="m7 6 6 6-6 6"/><path d="M17 6v12"/></>,
   copy: <><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></>,
   file: <><path d="M6 3h8l4 4v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z"/><path d="M14 3v5h5m-10 4h5m-5 4h5"/></>,
   check: <path d="m5 12 4 4L19 6"/>,

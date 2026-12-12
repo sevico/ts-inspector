@@ -197,3 +197,39 @@ func TestSegmentTimestampsApplyPMTUpdateWithInheritedPAT(t *testing.T) {
 		t.Fatalf("direct focus differs from rescan: got %+v, want %+v", direct, detail)
 	}
 }
+
+func TestPlaylistDurationMismatchDetection(t *testing.T) {
+	buildSegment := func(startFrame int, count int) []byte {
+		packets := timestampProgramPackets()
+		for i := range count {
+			dts := int64(startFrame+i) * 3600
+			packets = append(packets, psiPacket(0x100, uint8(i%16), true, testPES(0xe0, dts+3600, &dts)))
+		}
+		return bytes.Join(packets, nil)
+	}
+	dir := t.TempDir()
+	// 15 frames at 25 fps = 0.600 s observed duration.
+	if err := os.WriteFile(filepath.Join(dir, "seg0.ts"), buildSegment(0, 15), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "seg1.ts"), buildSegment(15, 15), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// seg0 declares 3.0 s (diff 2.4 s -> mismatch); seg1 declares 1.0 s (diff 0.4 s -> within 0.75 s rounding tolerance).
+	playlist := filepath.Join(dir, "duration.m3u8")
+	content := "#EXTM3U\n#EXTINF:3.000,\nseg0.ts\n#EXTINF:1,\nseg1.ts\n#EXT-X-ENDLIST\n"
+	if err := os.WriteFile(playlist, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	analysis, err := Analyze(context.Background(), playlist, Options{SkipProbe: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := analysis.Report.EventCounts["hls_duration_mismatch"]; got != 1 {
+		t.Fatalf("expected 1 hls_duration_mismatch event, got %d (%+v)", got, analysis.Report.Events)
+	}
+	ev := analysis.Report.Events[0]
+	if ev.Source == nil || ev.Source.Segment != 1 || ev.Expected != "3.000 s" || ev.Actual != "0.600 s" {
+		t.Fatalf("unexpected duration mismatch event: %+v (source %+v)", ev, ev.Source)
+	}
+}

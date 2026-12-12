@@ -45,3 +45,29 @@ func TestSaveJSONReplacesReport(t *testing.T) {
 		t.Fatalf("temporary files remain: %v %v", entries, err)
 	}
 }
+
+func TestAppInspectPacketAndOffset(t *testing.T) {
+	emptyApp := &App{}
+	if _, err := emptyApp.InspectPacket(0); err == nil {
+		t.Fatal("expected error when no analysis is loaded")
+	}
+	sample := filepath.Join("..", "samples", "segment_00.ts")
+	analysis, err := analyzer.Analyze(context.Background(), sample, analyzer.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := &App{current: analysis}
+	byPacket, err := app.InspectPacket(3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byOffset, err := app.InspectOffset(3 * analyzer.PacketSize)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if byPacket.Evidence.Selected.Offset != 3*analyzer.PacketSize ||
+		byPacket.Evidence.Selected.PacketIndex == nil || *byPacket.Evidence.Selected.PacketIndex != 3 ||
+		byOffset.Evidence.Selected.PacketIndex == nil || *byOffset.Evidence.Selected.PacketIndex != 3 {
+		t.Fatalf("unexpected packet lookup result: packet=%+v offset=%+v", byPacket.Evidence.Selected, byOffset.Evidence.Selected)
+	}
+}

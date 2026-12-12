@@ -1,39 +1,109 @@
-import { useState } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import type { Diagnostic, EvidenceView, PacketView } from "./model";
 import { hex, pidText, signedMilliseconds, spacedHex, useFormat } from "./format";
 import { Icon } from "./Icon";
 import type { TimestampSelection } from "./TimestampTimeline";
 
+export type PacketLookup =
+  | { kind: "packet"; packetIndex: number }
+  | { kind: "offset"; offset: number };
+
 interface Props {
+  hasReport: boolean;
   event?: Diagnostic;
   eventDetail: string;
   timestamp?: TimestampSelection | null;
+  lookup?: PacketLookup | null;
   evidence?: EvidenceView;
   loading: boolean;
   error: string;
+  onLookup: (target: PacketLookup) => void;
   onCopy: () => void;
 }
 
 const positions = { previous: "previousPacket", selected: "selectedBytes", next: "nextPacket" } as const;
 type Position = keyof typeof positions;
+type LookupMode = "packet" | "offset";
 
-export function EvidencePanel({ event, eventDetail, timestamp, evidence, loading, error, onCopy }: Props) {
+function parseLookupInput(raw: string, mode: LookupMode): PacketLookup | null {
+  const value = raw.trim();
+  if (!value) return null;
+  if (value.startsWith("#")) {
+    const digits = value.slice(1).trim();
+    if (!/^\d+$/.test(digits)) return null;
+    const packetIndex = Number(digits);
+    return Number.isSafeInteger(packetIndex) ? { kind: "packet", packetIndex } : null;
+  }
+  if (/^0[xX][0-9a-fA-F]+$/.test(value)) {
+    const offset = Number(value);
+    return Number.isSafeInteger(offset) ? { kind: "offset", offset } : null;
+  }
+  if (/^\d+$/.test(value)) {
+    const parsed = Number(value);
+    if (!Number.isSafeInteger(parsed)) return null;
+    return mode === "packet" ? { kind: "packet", packetIndex: parsed } : { kind: "offset", offset: parsed };
+  }
+  return null;
+}
+
+export function EvidencePanel({ hasReport, event, eventDetail, timestamp, lookup, evidence, loading, error, onLookup, onCopy }: Props) {
   const { t, count, titleOf, severity, language } = useFormat();
   const [position, setPosition] = useState<Position>("selected");
+  const [mode, setMode] = useState<LookupMode>("packet");
+  const [query, setQuery] = useState("");
+  const [inputError, setInputError] = useState(false);
+
+  useEffect(() => {
+    setPosition("selected");
+  }, [event, timestamp, lookup]);
+
   const packets = evidence?.evidence;
   const activePosition = packets?.[position] ? position : "selected";
   const packet = packets?.[activePosition];
+  const selectedPacket = packets?.selected;
   const chineseProblem = language === "zh-CN" ? evidence?.chineseHeaderProblems?.[activePosition] : undefined;
   const point = timestamp?.point;
-  const source = event?.source ?? point?.source;
+  const source = event?.source ?? point?.source ?? selectedPacket?.source;
+  const subtitle = event ? titleOf(event) : point ? t("pesTimestampInterval", { interval: point.epoch })
+    : lookup ? t("directPacketInspection") : t("chooseEvidence");
+  const hasSelection = Boolean(event || point || lookup);
+
+  function submitLookup(formEvent: FormEvent) {
+    formEvent.preventDefault();
+    const target = parseLookupInput(query, mode);
+    if (!target) {
+      setInputError(true);
+      return;
+    }
+    setInputError(false);
+    setMode(target.kind);
+    onLookup(target);
+  }
+
   return (
     <section className="panel evidence-panel" aria-labelledby="evidence-title">
       <div className="panel-heading evidence-heading">
         <div><h2 id="evidence-title">{t("packetEvidence")}</h2>
-          <p>{event ? titleOf(event) : point ? t("pesTimestampInterval", { interval: point.epoch }) : t("chooseEvidence")}</p></div>
-        {(event || point) && <button type="button" className="button small ghost" onClick={onCopy}><Icon name="copy" size={15} />{t("copyEvidence")}</button>}
+          <p>{subtitle}</p></div>
+        {hasSelection && <button type="button" className="button small ghost" onClick={onCopy}><Icon name="copy" size={15} />{t("copyEvidence")}</button>}
       </div>
-      {event || point ? <>
+      {hasReport && <form className="packet-lookup" aria-label={t("inspectAt")} onSubmit={submitLookup}>
+        <div className="segmented" role="group" aria-label={t("inspectAt")}>
+          <button type="button" aria-pressed={mode === "packet"} onClick={() => { setMode("packet"); setInputError(false); }}>
+            {t("lookupPacketMode")}
+          </button>
+          <button type="button" aria-pressed={mode === "offset"} onClick={() => { setMode("offset"); setInputError(false); }}>
+            {t("lookupOffsetMode")}
+          </button>
+        </div>
+        <input className="lookup-input mono" type="text" value={query}
+          aria-label={t("inspectAt")} aria-invalid={inputError || undefined}
+          placeholder={t(mode === "packet" ? "lookupPlaceholderPacket" : "lookupPlaceholderOffset")}
+          onChange={change => { setQuery(change.currentTarget.value); if (inputError) setInputError(false); }} />
+        <button type="submit" className="button small">{t("inspectButton")}</button>
+      </form>}
+      {inputError && <p className="inline-error evidence-message" role="alert">{t("invalidLookup")}</p>}
+      {hasSelection ? <>
         <div className="evidence-info">
           {event && <p><span className="event-dot" data-level={event.level} aria-label={severity(event.level)} />{eventDetail}</p>}
           {timestamp && point && <dl className="evidence-facts">
@@ -62,6 +132,14 @@ export function EvidencePanel({ event, eventDetail, timestamp, evidence, loading
             </>}
           </dl>
           )}
+          {lookup && !event && !timestamp && <dl className="evidence-facts">
+            {selectedPacket?.pid !== undefined && <Fact label="PID" value={pidText(selectedPacket.pid)} />}
+            {(selectedPacket?.packetIndex !== undefined || lookup.kind === "packet") &&
+              <Fact label={t("packetNumber")} value={"#" + count(selectedPacket?.packetIndex ?? (lookup.kind === "packet" ? lookup.packetIndex : 0))} />}
+            {(selectedPacket !== undefined || lookup.kind === "offset") &&
+              <Fact label={t(source ? "aggregateOffset" : "byteOffset")} value={hex(selectedPacket?.offset ?? (lookup.kind === "offset" ? lookup.offset : 0))} />}
+            {selectedPacket?.headerHex && <Fact label={t("headerBytes")} value={spacedHex(selectedPacket.headerHex)} />}
+          </dl>}
           {source && <div className="evidence-source mono" title={source.name}>{t("segmentNumber", { number: source.segment })} · {source.name} · {hex(source.offset)}</div>}
         </div>
         {loading && <p className="subtle evidence-message">{t("readingBytes")}</p>}
@@ -73,7 +151,10 @@ export function EvidencePanel({ event, eventDetail, timestamp, evidence, loading
                 <button key={key} type="button" disabled={!packets?.[key]} aria-pressed={activePosition === key}
                   onClick={() => setPosition(key)}>{t(positions[key])}</button>)}
             </div>
-            <span className="mono subtle">{hex(packet.source?.offset ?? packet.offset)} · {packet.bytesHex.length / 2} B</span>
+            <span className="mono subtle">
+              {packet.packetIndex !== undefined && "#" + count(packet.packetIndex) + " · "}
+              {hex(packet.source?.offset ?? packet.offset)} · {packet.bytesHex.length / 2} B
+            </span>
           </div>
           <PacketHex packet={packet} headerProblem={chineseProblem ?? packet.headerProblem} />
         </>}

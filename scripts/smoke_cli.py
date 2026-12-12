@@ -34,6 +34,7 @@ def smoke(executable: Path, samples: Path, version: str) -> None:
             video, audio = result["streams"]
             assert (video["profile"], video["width"], video["height"], video["frameRate"]) == ("High", 960, 540, "25/1")
             assert video["frameRateSource"] == "sps_vui"
+            assert video["frames"] > 0 and video["keyframes"] > 0
             assert (audio["profile"], audio["sampleRate"], audio["channels"]) == ("LC", 48000, 1)
             return result
 
@@ -42,6 +43,7 @@ def smoke(executable: Path, samples: Path, version: str) -> None:
         single = analyze(transport)
         assert single["file"]["name"] == transport.name
         assert single["eventCount"] == 0
+        assert (single["streams"][0]["frames"], single["streams"][0]["keyframes"]) == (150, 3)
         video, audio = single["timestamps"]["tracks"]
         assert (video["ptsCount"], video["dtsCount"], audio["ptsCount"]) == (150, 145, 31)
         first = video["points"][0]
@@ -62,6 +64,7 @@ def smoke(executable: Path, samples: Path, version: str) -> None:
         assert "Usage of analyze" in help_text
         assert report["file"]["durationSource"] == "hls" and report["file"]["durationSeconds"] == 12
         assert report["eventCounts"] == {"hls_discontinuity": 1}
+        assert (report["streams"][0]["frames"], report["streams"][0]["keyframes"]) == (300, 6)
         assert [epoch["reason"] for epoch in report["timestamps"]["epochs"]] == ["initial", "hls_discontinuity"]
         video, audio = report["timestamps"]["tracks"]
         assert (video["ptsCount"], video["dtsCount"], audio["ptsCount"]) == (300, 290, 62)

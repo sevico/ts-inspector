@@ -27,10 +27,17 @@ type inputPiece struct {
 	pmtPIDs     map[uint16]bool
 }
 
+type packetRun struct {
+	firstPacket int64
+	startOffset int64
+	count       int64
+}
+
 type mediaSource struct {
 	path     string
 	stamp    os.FileInfo
 	pieces   []inputPiece
+	runs     []packetRun
 	size     int64
 	playlist bool
 	duration float64
@@ -99,6 +106,44 @@ func (s *mediaSource) location(offset int64) *PacketSource {
 		return &PacketSource{Segment: part.Index, Name: part.Name, Offset: part.SourceOffset + offset - part.StartOffset}
 	}
 	return nil
+}
+
+func appendPacketRun(runs []packetRun, packetIndex, offset int64) []packetRun {
+	if n := len(runs); n > 0 {
+		last := &runs[n-1]
+		if last.firstPacket+last.count == packetIndex && last.startOffset+last.count*PacketSize == offset {
+			last.count++
+			return runs
+		}
+	}
+	return append(runs, packetRun{firstPacket: packetIndex, startOffset: offset, count: 1})
+}
+
+func (s *mediaSource) offsetOfPacket(packetIndex int64) (int64, bool) {
+	if packetIndex < 0 || len(s.runs) == 0 {
+		return 0, false
+	}
+	index := sort.Search(len(s.runs), func(i int) bool {
+		return s.runs[i].firstPacket+s.runs[i].count > packetIndex
+	})
+	if index >= len(s.runs) || packetIndex < s.runs[index].firstPacket {
+		return 0, false
+	}
+	return s.runs[index].startOffset + (packetIndex-s.runs[index].firstPacket)*PacketSize, true
+}
+
+func (s *mediaSource) packetAtOffset(offset int64) *int64 {
+	if offset < 0 || len(s.runs) == 0 {
+		return nil
+	}
+	index := sort.Search(len(s.runs), func(i int) bool {
+		return s.runs[i].startOffset+s.runs[i].count*PacketSize > offset
+	})
+	if index >= len(s.runs) || offset < s.runs[index].startOffset || (offset-s.runs[index].startOffset)%PacketSize != 0 {
+		return nil
+	}
+	packetIndex := s.runs[index].firstPacket + (offset-s.runs[index].startOffset)/PacketSize
+	return &packetIndex
 }
 
 func (s *mediaSource) unchangedThrough(pieceCount int) bool {

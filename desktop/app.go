@@ -144,6 +144,14 @@ func (a *App) InspectOffset(offset int64) (evidenceView, error) {
 	return viewEvidence(analysis.InspectOffset(offset))
 }
 
+func (a *App) InspectPacket(packetIndex int64) (evidenceView, error) {
+	analysis := a.activeAnalysis()
+	if analysis == nil {
+		return evidenceView{}, noAnalysisError()
+	}
+	return viewEvidence(analysis.InspectPacket(packetIndex))
+}
+
 func viewEvidence(evidence analyzer.Evidence, err error) (evidenceView, error) {
 	view := evidenceView{Evidence: evidence, ChineseHeaderProblems: make(map[string]string)}
 	for position, packet := range map[string]*analyzer.PacketView{

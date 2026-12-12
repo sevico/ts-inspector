@@ -102,6 +102,7 @@ export function Summary({ report }: { report: Report }) {
           dimensions ?? t("unknownResolution"),
           stream.frameRate ? fps(stream.frameRate) + (stream.frameRateSource === "sps_vui" ? " (" + t("spsDeclared") + ")" : "") : t("unknownFrameRate"),
           stream.profile, stream.pixelFormat,
+          stream.frames ? t("keyframesOfFrames", { keyframes: count(stream.keyframes ?? 0), frames: count(stream.frames) }) : undefined,
         ] : stream.kind === "audio" ? [
           sampleRate ?? t("unknownSampleRate"), stream.channels ? t("channels", { count: stream.channels }) : t("unknownChannelCount"),
           stream.profile, stream.channelLayout,

@@ -9,50 +9,129 @@ import (
 
 const maxSPSLength = 8192
 
-// spsScan detects Annex B start codes across packet boundaries. It keeps only
-// an SPS candidate and pending zero bytes, regardless of the size of a picture.
-type spsScan struct {
-	nal        []byte
-	zeros      int
-	wantHeader bool
-	start      location
+type pictureObservation struct {
+	keyframe bool
+	where    location
 }
 
-func (s *spsScan) append(data []byte, where location, codec string) (Stream, bool) {
+// videoScan detects Annex B start codes across packet boundaries. It buffers
+// only an SPS candidate (while stream metadata is still needed) and up to 3
+// NAL header bytes to classify pictures and keyframes in constant memory.
+type videoScan struct {
+	nal           []byte
+	zeros         int
+	zeroStart     location
+	header        [3]byte
+	headerSize    int
+	nalActive     bool
+	collectSPS    bool
+	recoveryPoint bool
+	start         location
+	spsStart      location
+}
+
+func (s *videoScan) reset() {
+	s.nal = s.nal[:0]
+	s.zeros = 0
+	s.headerSize = 0
+	s.nalActive = false
+	s.collectSPS = false
+	s.recoveryPoint = false
+}
+
+func (s *videoScan) append(data []byte, where location, codec string, needSPS bool, onSPS func(Stream, location), onPicture func(pictureObservation)) string {
 	for _, value := range data {
 		if value == 0 {
+			if s.zeros == 0 {
+				s.zeroStart = where
+			}
 			s.zeros = min(s.zeros+1, maxSPSLength)
 			continue
 		}
 		if value == 1 && s.zeros >= 2 {
-			if len(s.nal) > 0 {
+			if s.collectSPS && len(s.nal) > 0 {
 				if stream, valid := readSPS(s.nal, codec); valid {
-					return stream, true
+					codec = stream.Codec
+					needSPS = false
+					onSPS(stream, s.spsStart)
 				}
 			}
 			s.nal = s.nal[:0]
 			s.zeros = 0
-			s.wantHeader = true
+			s.headerSize = 0
+			s.nalActive = true
+			s.collectSPS = false
 			continue
 		}
-		switch {
-		case s.wantHeader:
-			if s.zeros == 0 && spsCodec(value, codec) != "" {
-				s.nal = append(s.nal, value)
-				s.start = where
+		if s.nalActive {
+			if s.headerSize == 0 {
+				if s.zeros > 0 {
+					s.start = s.zeroStart
+				} else {
+					s.start = where
+				}
 			}
-			s.wantHeader = false
-		case len(s.nal) > 0:
-			if len(s.nal)+s.zeros+1 > maxSPSLength {
-				s.nal = s.nal[:0]
-			} else {
-				s.nal = append(s.nal, make([]byte, s.zeros)...)
-				s.nal = append(s.nal, value)
+			if s.collectSPS {
+				if len(s.nal)+s.zeros+1 > maxSPSLength {
+					s.nal = s.nal[:0]
+					s.collectSPS = false
+				} else if s.headerSize > 0 {
+					s.nal = append(s.nal, make([]byte, s.zeros)...)
+					s.nal = append(s.nal, value)
+				}
+			}
+			for z := 0; z < s.zeros && s.headerSize < len(s.header); z++ {
+				s.pushHeaderByte(0, codec, needSPS, onPicture)
+			}
+			if s.headerSize < len(s.header) {
+				s.pushHeaderByte(value, codec, needSPS, onPicture)
 			}
 		}
 		s.zeros = 0
 	}
-	return Stream{}, false
+	return codec
+}
+
+func (s *videoScan) pushHeaderByte(value byte, codec string, needSPS bool, onPicture func(pictureObservation)) {
+	index := s.headerSize
+	s.header[index] = value
+	s.headerSize++
+	if index == 0 {
+		if needSPS && spsCodec(value, codec) != "" {
+			s.collectSPS = true
+			s.spsStart = s.start
+			s.nal = append(s.nal[:0], value)
+		}
+		if codec == "h264" && value&0x80 == 0 && value&0x1f == 9 {
+			s.recoveryPoint = false
+		}
+		return
+	}
+	switch codec {
+	case "h264":
+		if index == 1 && s.header[0]&0x80 == 0 {
+			nalType := s.header[0] & 0x1f
+			if nalType == 6 && value == 6 {
+				s.recoveryPoint = true
+			} else if (nalType == 1 || nalType == 2 || nalType == 5) && value&0x80 != 0 {
+				keyframe := nalType == 5 || s.recoveryPoint
+				s.recoveryPoint = false
+				onPicture(pictureObservation{keyframe: keyframe, where: s.start})
+			}
+		}
+	case "hevc":
+		if index == 2 && s.header[0]&0x80 == 0 {
+			layerID := ((s.header[0] & 1) << 5) | (s.header[1] >> 3)
+			tidPlus1 := s.header[1] & 7
+			nalType := (s.header[0] >> 1) & 0x3f
+			if layerID == 0 && tidPlus1 != 0 && value&0x80 != 0 {
+				isIRAP := nalType >= 16 && nalType <= 21
+				if isIRAP || nalType <= 9 {
+					onPicture(pictureObservation{keyframe: isIRAP, where: s.start})
+				}
+			}
+		}
+	}
 }
 
 func spsCodec(header byte, codec string) string {

@@ -61,6 +61,8 @@ type Stream struct {
 	SampleRate      int             `json:"sampleRate,omitempty"`
 	Channels        int             `json:"channels,omitempty"`
 	ChannelLayout   string          `json:"channelLayout,omitempty"`
+	Frames          int64           `json:"frames,omitempty"`
+	Keyframes       int64           `json:"keyframes,omitempty"`
 	Metadata        *StreamMetadata `json:"metadata,omitempty"`
 }
 
@@ -149,6 +151,7 @@ type Evidence struct {
 
 type PacketView struct {
 	Offset        int64         `json:"offset"`
+	PacketIndex   *int64        `json:"packetIndex,omitempty"`
 	BytesHex      string        `json:"bytesHex"`
 	HeaderHex     string        `json:"headerHex,omitempty"`
 	PID           *uint16       `json:"pid,omitempty"`

@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { desktop, problemOf, problemText, type Problem } from "./bridge";
-import { EvidencePanel } from "./Evidence";
+import { EvidencePanel, type PacketLookup } from "./Evidence";
 import { hex, pidText, spacedHex, timecode, useFormat } from "./format";
 import { Icon } from "./Icon";
 import type { LanguageChoice } from "./locale";
 import type { MessageKey, MessageValues } from "./messages";
-import type { EventEntry, EvidenceView, Progress, ReportView, TimestampReport } from "./model";
+import type { Diagnostic, EventEntry, EvidenceView, Progress, ReportView, TimestampReport } from "./model";
 import { Segments } from "./Segments";
 import { Sidebar, Summary } from "./Summary";
 import { Timeline } from "./Timeline";
@@ -13,18 +13,23 @@ import { TimestampTimeline, type TimestampSelection } from "./TimestampTimeline"
 
 const pageSize = 8;
 type View = "bitrate" | "timestamps" | "segments";
+type LevelFilter = "all" | "error" | "warning" | "notice";
 type Notice = { key: MessageKey; error?: boolean; values?: MessageValues; problem?: Problem };
+const severityLevels: Array<Exclude<LevelFilter, "all">> = ["error", "warning", "notice"];
 
 export function App() {
   const { language, choice, setChoice, t, detailOf, titleOf } = useFormat();
   const [analysis, setAnalysis] = useState<ReportView | null>(null);
   const report = analysis?.report ?? null;
   const [pid, setPID] = useState<number | null>(null);
+  const [levelFilter, setLevelFilter] = useState<LevelFilter>("all");
+  const [codeFilter, setCodeFilter] = useState<string | null>(null);
   const [selected, setSelected] = useState<number | null>(null);
   const [view, setView] = useState<View>("bitrate");
   const [segmentIndex, setSegmentIndex] = useState<number | null>(null);
   const [segmentDetail, setSegmentDetail] = useState<{ index: number; timestamps?: TimestampReport; error?: Problem }>();
   const [timestamp, setTimestamp] = useState<TimestampSelection | null>(null);
+  const [lookup, setLookup] = useState<PacketLookup | null>(null);
   const [pendingPath, setPendingPath] = useState("");
   const [progress, setProgress] = useState<Progress | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
@@ -52,10 +57,13 @@ export function App() {
       const next = await desktop().Analyze(path);
       setAnalysis(next);
       setPID(null);
+      setLevelFilter("all");
+      setCodeFilter(null);
       setView(next.report.segments?.length ? "segments" : "bitrate");
       setSegmentIndex(null);
       setSegmentDetail(undefined);
       setTimestamp(null);
+      setLookup(null);
       const withOffset = next.report.events.findIndex(event => event.offset !== undefined);
       setSelected(next.report.events.length ? Math.max(0, withOffset) : null);
     } catch (err) {
@@ -129,8 +137,32 @@ export function App() {
 
   const scope = useMemo(() => (report?.events ?? []).map((event, index) => ({ index, event }))
     .filter(({ event }) => !segment || event.source?.segment === segment.index), [report, segment]);
-  const entries = useMemo(() => scope.filter(({ event }) =>
+  const pidEntries = useMemo(() => scope.filter(({ event }) =>
     pid === null || event.pid === undefined || event.pid === pid), [scope, pid]);
+  const levelCounts = useMemo(() => {
+    const counts = { error: 0, warning: 0, notice: 0 };
+    for (const { event } of pidEntries) {
+      if (event.level === "error" || event.level === "warning" || event.level === "notice") counts[event.level]++;
+    }
+    return counts;
+  }, [pidEntries]);
+  const levelEntries = useMemo(() => levelFilter === "all"
+    ? pidEntries
+    : pidEntries.filter(({ event }) => event.level === levelFilter), [pidEntries, levelFilter]);
+  const codeGroups = useMemo(() => {
+    const groups = new Map<string, { code: string; sample: Diagnostic; count: number }>();
+    for (const { event } of levelEntries) {
+      const existing = groups.get(event.code);
+      if (existing) existing.count++;
+      else groups.set(event.code, { code: event.code, sample: event, count: 1 });
+    }
+    return [...groups.values()];
+  }, [levelEntries]);
+  const activeCodeFilter = codeFilter && codeGroups.some(group => group.code === codeFilter) ? codeFilter : null;
+  const entries = useMemo(() => activeCodeFilter === null
+    ? levelEntries
+    : levelEntries.filter(({ event }) => event.code === activeCodeFilter), [levelEntries, activeCodeFilter]);
+
   const active = selected === null ? undefined : report?.events[selected];
   const activeDetail = active && selected !== null ? detailOf(active, analysis?.chineseEventDetails?.[selected]) : "";
   useEffect(() => {
@@ -138,9 +170,10 @@ export function App() {
     setEvidence(undefined);
     setEvidenceError(undefined);
     setEvidenceLoading(false);
-    const request = timestamp ? (segment ? desktop().InspectOffset(timestamp.point.offset) :
-      desktop().InspectTimestamp(timestamp.pid, timestamp.index)) :
-      active?.offset !== undefined && selected !== null ? desktop().InspectEvent(selected) : null;
+    const request = lookup ? (lookup.kind === "packet" ? desktop().InspectPacket(lookup.packetIndex) : desktop().InspectOffset(lookup.offset))
+      : timestamp ? (segment ? desktop().InspectOffset(timestamp.point.offset) :
+        desktop().InspectTimestamp(timestamp.pid, timestamp.index))
+      : active?.offset !== undefined && selected !== null ? desktop().InspectEvent(selected) : null;
     if (request) {
       setEvidenceLoading(true);
       void request.then(data => {
@@ -152,40 +185,73 @@ export function App() {
       });
     }
     return () => { current = false; };
-  }, [report, selected, active, timestamp, segment]);
+  }, [report, selected, active, timestamp, segment, lookup]);
 
   const selectPID = (next: number | null) => {
     setPID(next);
+    if (lookup) return;
     if (timestamp && (next === null || timestamp.pid === next)) return;
     setTimestamp(null);
-    if (active && (next === null || active.pid === undefined || active.pid === next)) return;
-    const entry = scope.find(({ event }) => next === null || event.pid === next || event.pid === undefined);
-    setSelected(entry?.index ?? null);
+    const matching = scope.filter(({ event }) =>
+      (next === null || event.pid === undefined || event.pid === next) &&
+      (levelFilter === "all" || event.level === levelFilter) &&
+      (activeCodeFilter === null || event.code === activeCodeFilter));
+    if (active && matching.some(entry => entry.index === selected)) return;
+    setSelected(matching[0]?.index ?? null);
   };
+
+  function selectLevel(next: LevelFilter) {
+    setLevelFilter(next);
+    setCodeFilter(null);
+    if (timestamp || lookup) return;
+    const matching = pidEntries.filter(({ event }) => next === "all" || event.level === next);
+    if (active && matching.some(entry => entry.index === selected)) return;
+    setSelected(matching[0]?.index ?? null);
+  }
+
+  function selectCode(next: string | null) {
+    setCodeFilter(next);
+    if (timestamp || lookup) return;
+    const matching = levelEntries.filter(({ event }) => next === null || event.code === next);
+    if (active && matching.some(entry => entry.index === selected)) return;
+    setSelected(matching[0]?.index ?? null);
+  }
 
   function selectEvent(index: number) {
     setTimestamp(null);
+    setLookup(null);
     setSelected(index);
     if (view !== "segments" && report?.events[index]?.timestamp) setView("timestamps");
   }
 
   function selectTimestamp(point: TimestampSelection) {
     setSelected(null);
+    setLookup(null);
     setTimestamp(point);
+  }
+
+  function inspectDirect(target: PacketLookup) {
+    setSelected(null);
+    setTimestamp(null);
+    setLookup(target);
   }
 
   function selectView(next: View) {
     if (next === view) return;
     setView(next);
     setTimestamp(null);
+    setLookup(null);
     setSelected(null);
   }
 
   function selectSegment(next: number | null) {
     setSegmentIndex(next);
     setTimestamp(null);
+    setLookup(null);
     const entry = report?.events.findIndex(event => (next === null || event.source?.segment === next) &&
-      (pid === null || event.pid === undefined || event.pid === pid)) ?? -1;
+      (pid === null || event.pid === undefined || event.pid === pid) &&
+      (levelFilter === "all" || event.level === levelFilter) &&
+      (activeCodeFilter === null || event.code === activeCodeFilter)) ?? -1;
     setSelected(entry < 0 ? null : entry);
   }
 
@@ -205,8 +271,9 @@ export function App() {
   }
 
   async function copyEvidence() {
-    if ((!active && !timestamp) || !report) return;
-    const parts = [report.file.name + " · " + (active ? titleOf(active) : t("pesTimestamp"))];
+    if ((!active && !timestamp && !lookup) || !report) return;
+    const heading = active ? titleOf(active) : timestamp ? t("pesTimestamp") : t("directPacketInspection");
+    const parts = [report.file.name + " · " + heading];
     if (active) {
       parts.push(activeDetail);
       if (active.pid !== undefined) parts.push("PID " + pidText(active.pid));
@@ -223,7 +290,15 @@ export function App() {
         t("byteOffset") + " " + hex(point.offset), "PTS " + point.pts);
       if (point.dts !== undefined) parts.push("DTS " + point.dts);
     }
-    const source = active?.source ?? timestamp?.point.source;
+    if (lookup && !active && !timestamp) {
+      const selectedPacket = evidence?.evidence.selected;
+      if (selectedPacket?.pid !== undefined) parts.push("PID " + pidText(selectedPacket.pid));
+      if (selectedPacket?.packetIndex !== undefined) parts.push(t("packetNumber") + " #" + selectedPacket.packetIndex);
+      else if (lookup.kind === "packet") parts.push(t("packetNumber") + " #" + lookup.packetIndex);
+      if (selectedPacket !== undefined) parts.push(t("byteOffset") + " " + hex(selectedPacket.offset));
+      else if (lookup.kind === "offset") parts.push(t("byteOffset") + " " + hex(lookup.offset));
+    }
+    const source = active?.source ?? timestamp?.point.source ?? evidence?.evidence.selected.source;
     if (source) parts.push(t("segmentNumber", { number: source.segment }) + " · " + source.name + " · " + hex(source.offset));
     if (evidence) parts.push(spacedHex(evidence.evidence.selected.bytesHex));
     try {
@@ -237,6 +312,7 @@ export function App() {
   const running = pendingPath !== "";
   const busyLabel = t(progress?.phase === "done" ? "preparingReport" : "scanningPackets");
   const fraction = progress?.sizeBytes ? Math.min(1, progress.readBytes / progress.sizeBytes) : undefined;
+  const focusedOffset = active?.offset ?? (lookup ? (evidence?.evidence.selected.offset ?? (lookup.kind === "offset" ? lookup.offset : undefined)) : undefined);
   return (
     <div className="application">
       <header className="app-bar">
@@ -287,24 +363,28 @@ export function App() {
             {view === "bitrate" && <Timeline timeline={report.timeline} pid={pid} events={entries} selected={selected} onEvent={selectEvent} />}
             {view === "timestamps" && <TimestampTimeline timestamps={report.timestamps} segments={report.segments}
               size={report.file.sizeBytes} highlightedSegment={chosenSegment}
-              pid={pid} selected={timestamp} onSelect={selectTimestamp} focusOffset={active?.offset} />}
+              pid={pid} selected={timestamp} onSelect={selectTimestamp} focusOffset={focusedOffset} />}
             {view === "segments" && report.segments && <Segments key={report.file.name} segments={report.segments}
               selected={segment} pid={pid} onSelect={selectSegment}
               selectedError={segment && language === "zh-CN" ? analysis?.chineseSegmentErrors?.[segment.index] : undefined} />}
             {segment && !segment.error && !segment.initialization && (detail?.timestamps
               ? <TimestampTimeline key={segment.index} timestamps={detail.timestamps} startOffset={segment.startOffset}
-                size={segment.length} pid={pid} selected={timestamp} onSelect={selectTimestamp} focusOffset={active?.offset} />
+                size={segment.length} pid={pid} selected={timestamp} onSelect={selectTimestamp} focusOffset={focusedOffset} />
               : <div className="panel segment-load" role={detail?.error ? "alert" : "status"}>
                 {detail?.error ? t("segmentReadFailed", { detail: problemText(detail.error, language) }) : t("segmentLoading")}
               </div>)}
             <div className="investigation">
-              <EventList key={[report.file.name, pid, segment?.index].join(":")} entries={entries}
+              <EventList key={[report.file.name, pid, segment?.index, levelFilter, activeCodeFilter].join(":")}
+                entries={entries} unscopedCount={pidEntries.length}
+                levelFilter={levelFilter} levelCounts={levelCounts} onLevel={selectLevel}
+                codeFilter={activeCodeFilter} codeGroups={codeGroups} onCode={selectCode}
                 total={segment ? segment.eventCount ?? scope.length : report.eventCount} stored={scope.length}
                 selected={selected} onSelect={selectEvent} pid={pid} segmentName={segmentName} />
-              <EvidencePanel key={timestamp ? timestamp.pid + ":" + timestamp.index : selected ?? "none"}
-                event={active} eventDetail={activeDetail} timestamp={timestamp} evidence={evidence} loading={evidenceLoading}
+              <EvidencePanel hasReport={Boolean(report)}
+                event={active} eventDetail={activeDetail} timestamp={timestamp} lookup={lookup}
+                evidence={evidence} loading={evidenceLoading}
                 error={evidenceError ? t("evidenceReadFailed", { detail: problemText(evidenceError, language) }) : ""}
-                onCopy={() => void copyEvidence()} />
+                onLookup={inspectDirect} onCopy={() => void copyEvidence()} />
             </div>
           </>}
           {notice && <div className="notice" data-error={notice.error} role={notice.error ? "alert" : "status"}>
@@ -318,11 +398,23 @@ export function App() {
   );
 }
 
-function EventList({ entries, total, stored, selected, onSelect, pid, segmentName }: {
-  entries: EventEntry[]; total: number; stored: number; selected: number | null;
-  onSelect: (index: number) => void; pid: number | null; segmentName?: string;
+function EventList({ entries, unscopedCount, levelFilter, levelCounts, onLevel, codeFilter, codeGroups, onCode, total, stored, selected, onSelect, pid, segmentName }: {
+  entries: EventEntry[];
+  unscopedCount: number;
+  levelFilter: LevelFilter;
+  levelCounts: Record<Exclude<LevelFilter, "all">, number>;
+  onLevel: (next: LevelFilter) => void;
+  codeFilter: string | null;
+  codeGroups: Array<{ code: string; sample: Diagnostic; count: number }>;
+  onCode: (next: string | null) => void;
+  total: number;
+  stored: number;
+  selected: number | null;
+  onSelect: (index: number) => void;
+  pid: number | null;
+  segmentName?: string;
 }) {
-  const { t, count, titleOf } = useFormat();
+  const { t, count, titleOf, severity } = useFormat();
   const [page, setPage] = useState(0);
   const selectedPosition = entries.findIndex(entry => entry.index === selected);
   const maxPage = Math.max(0, Math.ceil(entries.length / pageSize) - 1);
@@ -331,14 +423,41 @@ function EventList({ entries, total, stored, selected, onSelect, pid, segmentNam
     if (selectedPosition >= 0) setPage(Math.floor(selectedPosition / pageSize));
   }, [selectedPosition]);
   const visible = entries.slice(currentPage * pageSize, (currentPage + 1) * pageSize);
+  const presentLevels = severityLevels.filter(level => levelCounts[level] > 0);
+  const filtered = levelFilter !== "all" || codeFilter !== null;
+  const showLevels = presentLevels.length > 1 || levelFilter !== "all";
+  const showCodes = codeGroups.length > 1 || codeFilter !== null;
+  const badgeCount = pid === null && !filtered ? total : entries.length;
   return (
     <section className="panel events-panel" aria-labelledby="events-title">
       <div className="panel-heading">
         <div><h2 id="events-title">{t("events")}</h2>
           <p>{segmentName && segmentName + " · "}{pid === null ? t("allObservedPIDs") : "PID " + pidText(pid)}</p></div>
-        <span className="event-count mono">{count(pid === null ? total : entries.length)}</span>
+        <span className="event-count mono">{count(badgeCount)}</span>
       </div>
       {total > stored && <div className="event-limit">{t("limitedEvents", { count: count(stored) })}</div>}
+      {(showLevels || showCodes) && <div className="event-filters">
+        {showLevels && <div className="segmented" role="group" aria-label={t("filterBySeverity")}>
+          <button type="button" aria-pressed={levelFilter === "all"} onClick={() => onLevel("all")}>
+            {t("allLevels")} <span className="mono">{count(unscopedCount)}</span>
+          </button>
+          {presentLevels.map(level => <button key={level} type="button" aria-pressed={levelFilter === level} onClick={() => onLevel(level)}>
+            <span className="event-dot" data-level={level} />{severity(level)} <span className="mono">{count(levelCounts[level])}</span>
+          </button>)}
+        </div>}
+        {showCodes && <div className="event-chips" role="group" aria-label={t("filterByType")}>
+          <button type="button" className="event-chip" aria-pressed={codeFilter === null} onClick={() => onCode(null)}>
+            {t("allLevels")}
+          </button>
+          {codeGroups.map(group => <button key={group.code} type="button" className="event-chip"
+            aria-pressed={codeFilter === group.code}
+            onClick={() => onCode(codeFilter === group.code ? null : group.code)}>
+            <span className="event-dot" data-level={group.sample.level} />
+            <span>{titleOf(group.sample)}</span>
+            <span className="mono">{count(group.count)}</span>
+          </button>)}
+        </div>}
+      </div>}
       {visible.length > 0 ? <>
         <div className="event-columns" aria-hidden="true"><span>{t("location")}</span><span>{t("event")}</span><span>PID</span></div>
         <div className="event-list" aria-label={t("locatableEvents")}>
@@ -354,10 +473,16 @@ function EventList({ entries, total, stored, selected, onSelect, pid, segmentNam
         </div>
         {maxPage > 0 && <div className="event-pages">
           <span>{count(currentPage * pageSize + 1)}–{count(currentPage * pageSize + visible.length)} / {count(entries.length)}</span>
+          {maxPage > 1 && <button className="icon-button" type="button" disabled={currentPage === 0} aria-label={t("firstPage")} onClick={() => setPage(0)}><Icon name="first" size={16} /></button>}
           <button className="icon-button" type="button" disabled={currentPage === 0} aria-label={t("previousPage")} onClick={() => setPage(currentPage - 1)}><Icon name="back" size={16} /></button>
           <button className="icon-button" type="button" disabled={currentPage >= maxPage} aria-label={t("nextPage")} onClick={() => setPage(currentPage + 1)}><Icon name="chevron" size={16} /></button>
+          {maxPage > 1 && <button className="icon-button" type="button" disabled={currentPage >= maxPage} aria-label={t("lastPage")} onClick={() => setPage(maxPage)}><Icon name="last" size={16} /></button>}
         </div>}
-      </> : <div className="panel-placeholder"><Icon name="check" size={22} />{t(total > stored ? "noStoredEvents" : "noEvents")}</div>}
+      </> : <div className="panel-placeholder">
+        <Icon name="check" size={22} />
+        <span>{t(filtered && unscopedCount > 0 ? "noMatchingEvents" : total > stored ? "noStoredEvents" : "noEvents")}</span>
+        {filtered && unscopedCount > 0 && <button type="button" className="button small ghost" onClick={() => onLevel("all")}>{t("resetFilters")}</button>}
+      </div>}
     </section>
   );
 }

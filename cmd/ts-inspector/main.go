@@ -240,6 +240,9 @@ func writeSummary(output io.Writer, report analyzer.Report, language locale.Lang
 		if stream.FrameRate != "" {
 			fmt.Fprintf(output, "  %s fps (SPS VUI)", stream.FrameRate)
 		}
+		if stream.Frames > 0 {
+			fmt.Fprintf(output, text("  %d keyframes / %d frames", "  %d 关键帧 / %d 帧"), stream.Keyframes, stream.Frames)
+		}
 		if stream.SampleRate > 0 {
 			fmt.Fprintf(output, "  %d Hz", stream.SampleRate)
 		}

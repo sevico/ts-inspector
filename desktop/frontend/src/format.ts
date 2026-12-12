@@ -45,7 +45,9 @@ const eventLabels: Partial<Record<string, MessageKey>> = {
   packet_invalid: "invalidPacket", psi_invalid: "invalidPSI", psi_crc: "psiCRC", pat_missing: "missingPAT",
   pmt_missing: "missingPMT", scrambled: "scrambledPacket", pcr_jump: "pcrJump", pcr_discontinuity: "pcrDiscontinuity",
   pcr_pid_changed: "pcrPIDChanged", dts_regression: "dtsRegressionNotice", dts_gap: "dtsGapNotice",
-  hls_discontinuity: "hlsDiscontinuity", hls_segment_unavailable: "unavailableSegment", pes_discontinuity: "pesDiscontinuity",
+  pts_before_dts: "ptsBeforeDTS", hls_discontinuity: "hlsDiscontinuity", hls_segment_unavailable: "unavailableSegment",
+  hls_duration_mismatch: "hlsDurationMismatch", hls_missing_keyframe: "hlsMissingKeyframe",
+  hls_leading_non_keyframe: "hlsLeadingNonKeyframe", pes_discontinuity: "pesDiscontinuity",
 };
 
 export function useFormat() {

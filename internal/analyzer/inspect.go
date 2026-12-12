@@ -27,6 +27,14 @@ func (a *Analysis) InspectTimestamp(pid uint16, index int) (Evidence, error) {
 	return Evidence{}, locale.Errorf("timestamp point %d for PID 0x%04X is out of range", "时间戳点 %d 超出 PID 0x%04X 的范围", index, pid)
 }
 
+func (a *Analysis) InspectPacket(packetIndex int64) (Evidence, error) {
+	offset, ok := a.source.offsetOfPacket(packetIndex)
+	if !ok {
+		return Evidence{}, locale.Errorf("packet #%d is outside the analyzed packets", "包 #%d 超出已扫描的包范围", packetIndex)
+	}
+	return a.source.inspect(offset, 0, "")
+}
+
 func (s *mediaSource) inspect(offset, region int64, code string) (Evidence, error) {
 	part := s.at(offset)
 	if part == nil {
@@ -44,10 +52,14 @@ func (s *mediaSource) inspect(offset, region int64, code string) (Evidence, erro
 	}
 	view.Selected.Offset += part.StartOffset
 	view.Selected.Source = s.location(view.Selected.Offset)
+	if code != "sync_loss" && code != "trailing_bytes" {
+		view.Selected.PacketIndex = s.packetAtOffset(view.Selected.Offset)
+	}
 	for _, neighbor := range []*PacketView{view.Previous, view.Next} {
 		if neighbor != nil {
 			neighbor.Offset += part.StartOffset
 			neighbor.Source = s.location(neighbor.Offset)
+			neighbor.PacketIndex = s.packetAtOffset(neighbor.Offset)
 		}
 	}
 	return view, nil

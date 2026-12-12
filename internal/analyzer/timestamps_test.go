@@ -140,6 +140,26 @@ func TestTimestampSamplingKeepsEndpoints(t *testing.T) {
 	}
 }
 
+func TestPTSBeforeDTSDetection(t *testing.T) {
+	packets := timestampProgramPackets()
+	dts0 := int64(90000)
+	dts1 := int64(93600)
+	// Valid frame (PTS == DTS), followed by invalid frame (PTS < DTS by 3600 ticks = -40 ms).
+	packets = append(packets,
+		psiPacket(0x100, 0, true, testPES(0xe0, dts0, &dts0)),
+		psiPacket(0x100, 1, true, testPES(0xe0, dts1-3600, &dts1)),
+	)
+	result := analyzeFixture(t, bytes.Join(packets, nil))
+	if got := result.Report.EventCounts["pts_before_dts"]; got != 1 {
+		t.Fatalf("expected 1 pts_before_dts event, got %d (%+v)", got, result.Report.Events)
+	}
+	ev := result.Report.Events[0]
+	if ev.Code != "pts_before_dts" || ev.Level != "warning" || *ev.PacketIndex != 3 ||
+		ev.Expected != "PTS >= DTS" || ev.Actual != "-40.000 ms" {
+		t.Fatalf("unexpected pts_before_dts event: %+v", ev)
+	}
+}
+
 func timestampProgramPackets() [][]byte {
 	patData := section([]byte{0x00, 0xb0, 0x0d, 0, 1, 0xc1, 0, 0, 0, 1, 0xf0, 0})
 	pmtData := section([]byte{0x02, 0xb0, 0x17, 0, 1, 0xc1, 0, 0, 0xe1, 0, 0xf0, 0,

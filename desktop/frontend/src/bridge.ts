@@ -10,6 +10,7 @@ interface AppBridge {
   InspectEvent(index: number): Promise<EvidenceView>;
   InspectTimestamp(pid: number, index: number): Promise<EvidenceView>;
   InspectOffset(offset: number): Promise<EvidenceView>;
+  InspectPacket(packetIndex: number): Promise<EvidenceView>;
   SegmentTimestamps(index: number): Promise<TimestampReport>;
   ExportJSON(language: Language): Promise<string>;
   CopyText(text: string): Promise<void>;

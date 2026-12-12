@@ -134,6 +134,74 @@ func TestNativeMetadataRejectsUnreliablePayload(t *testing.T) {
 	})
 }
 
+func TestVideoKeyframeCountingAndHLSSegmentAlignment(t *testing.T) {
+	sps := append([]byte{0, 0, 1}, decodeTestNAL(t, avcTestSPS)...)
+	// Multi-slice IDR (first_mb_in_slice=0 -> 0x88, then second slice -> 0x40), non-IDR (0x9a), and SEI recovery_point + non-IDR.
+	idrMultiSlice := []byte{0, 0, 1, 0x65, 0x88, 0x11, 0, 0, 1, 0x65, 0x40, 0x22}
+	nonIDR := []byte{0, 0, 1, 0x41, 0x9a, 0x33}
+	seiRecovery := []byte{0, 0, 1, 0x06, 0x06, 0x01, 0x80, 0, 0, 1, 0x41, 0x9a, 0x44}
+
+	dir := t.TempDir()
+	// Segment 1: clean SPS + multi-slice IDR + non-IDR (2 frames, 1 keyframe).
+	seg1 := append(timestampProgramPackets(),
+		psiPacket(0x100, 0, true, nativeTestPES(0xe0, nil, append(bytes.Clone(sps), idrMultiSlice...))),
+		psiPacket(0x100, 1, true, nativeTestPES(0xe0, nil, nonIDR)),
+	)
+	// Segment 2: leading non-IDR before SEI recovery keyframe -> hls_leading_non_keyframe.
+	seg2 := [][]byte{
+		psiPacket(0x100, 2, true, nativeTestPES(0xe0, nil, nonIDR)),
+		psiPacket(0x100, 3, true, nativeTestPES(0xe0, nil, seiRecovery)),
+	}
+	// Segment 3: only non-IDR -> hls_missing_keyframe.
+	seg3 := [][]byte{
+		psiPacket(0x100, 4, true, nativeTestPES(0xe0, nil, nonIDR)),
+	}
+	// Segment 4: CC gap at start (CC jumps from 4 to 7) before non-IDR -> transport error suppresses keyframe notice.
+	seg4 := [][]byte{
+		psiPacket(0x100, 7, true, nativeTestPES(0xe0, nil, nonIDR)),
+	}
+	for name, pkts := range map[string][][]byte{
+		"seg1.ts": seg1, "seg2.ts": seg2, "seg3.ts": seg3, "seg4.ts": seg4,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), bytes.Join(pkts, nil), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	manifest := filepath.Join(dir, "video.m3u8")
+	playlist := "#EXTM3U\n#EXTINF:1,\nseg1.ts\n#EXTINF:1,\nseg2.ts\n#EXTINF:1,\nseg3.ts\n#EXTINF:1,\nseg4.ts\n#EXT-X-ENDLIST\n"
+	if err := os.WriteFile(manifest, []byte(playlist), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	result, err := Analyze(context.Background(), manifest, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	video := result.Report.Streams[0]
+	if video.Frames != 6 || video.Keyframes != 2 {
+		t.Fatalf("expected 6 frames and 2 keyframes, got %d frames / %d keyframes", video.Frames, video.Keyframes)
+	}
+	counts := result.Report.EventCounts
+	if counts["hls_leading_non_keyframe"] != 1 || counts["hls_missing_keyframe"] != 1 || counts["cc_discontinuity"] != 1 {
+		t.Fatalf("unexpected segment keyframe events: %+v (%+v)", counts, result.Report.Events)
+	}
+
+	// Also verify HEVC IRAP + TRAIL_N (nal0 == 0x00) picture counting.
+	hevcPMT := section([]byte{0x02, 0xb0, 0x12, 0, 1, 0xc1, 0, 0, 0xe1, 0, 0xf0, 0, 0x24, 0xe1, 0, 0xf0, 0})
+	hevcSPS := append([]byte{0, 0, 1}, decodeTestNAL(t, hevcMain10TestSPS)...)
+	hevcIDR := []byte{0, 0, 1, 0x26, 0x01, 0x80, 0xaa}
+	hevcTrailN := []byte{0, 0, 1, 0x00, 0x01, 0x80, 0xbb, 0, 0, 1, 0x00, 0x01, 0x20, 0xcc}
+	hevcPackets := [][]byte{
+		timestampProgramPackets()[0],
+		psiPacket(0x1000, 0, true, append([]byte{0}, hevcPMT...)),
+		psiPacket(0x100, 0, true, nativeTestPES(0xe0, nil, append(hevcSPS, hevcIDR...))),
+		psiPacket(0x100, 1, true, nativeTestPES(0xe0, nil, hevcTrailN)),
+	}
+	hevcReport := analyzeNativePackets(t, hevcPackets)
+	if hevcReport.Streams[0].Frames != 2 || hevcReport.Streams[0].Keyframes != 1 {
+		t.Fatalf("expected HEVC 2 frames / 1 keyframe (including TRAIL_N), got %+v", hevcReport.Streams[0])
+	}
+}
+
 func analyzeNativePackets(t *testing.T, packets [][]byte) Report {
 	t.Helper()
 	result, err := Analyze(context.Background(), writeFixture(t, bytes.Join(packets, nil)), Options{})

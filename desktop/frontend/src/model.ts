@@ -57,6 +57,8 @@ export interface Stream {
   sampleRate?: number;
   channels?: number;
   channelLayout?: string;
+  frames?: number;
+  keyframes?: number;
   metadata?: { header: string; packetIndex: number; offset: number; source?: PacketSource };
 }
 
@@ -196,6 +198,7 @@ export interface EvidenceView {
 
 export interface PacketView {
   offset: number;
+  packetIndex?: number;
   bytesHex: string;
   headerHex?: string;
   pid?: number;

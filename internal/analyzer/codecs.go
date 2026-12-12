@@ -1,15 +1,28 @@
 package analyzer
 
-import "sort"
+import (
+	"slices"
+	"sort"
+)
 
 type codecDeclaration struct {
 	program uint16
 	codec   string
 }
 
+type segmentVideoState struct {
+	unreliable       bool
+	frames           int64
+	keyframes        int64
+	leadingNonKey    bool
+	firstFrame       location
+	firstNonKeyFrame location
+}
+
 type codecScan struct {
 	declared map[uint16]codecDeclaration
 	tracks   map[uint16]*codecTrack
+	source   *mediaSource
 }
 
 func (c *codecScan) updatePrograms(programs map[uint16]pmt, pmtPIDs map[uint16]bool) {
@@ -52,8 +65,39 @@ func (c *codecScan) consume(p packet, where location) {
 		track = &codecTrack{}
 		c.tracks[p.pid] = track
 	}
-	if track.stream.Metadata == nil {
-		track.consume(p, where, declaration.codec)
+	if track.stream.Metadata != nil && track.stream.Kind == "audio" {
+		return
+	}
+	track.consume(p, where, declaration.codec, c.source)
+}
+
+func (c *codecScan) segmentIndexAt(offset int64) int {
+	if c.source != nil && c.source.playlist {
+		if piece := c.source.at(offset); piece != nil && !piece.Initialization && piece.Error == "" {
+			return piece.Index
+		}
+	}
+	return 0
+}
+
+func (c *codecScan) disruptPID(pid uint16, offset int64) {
+	track := c.tracks[pid]
+	if track == nil {
+		return
+	}
+	track.reset()
+	if seg := c.segmentIndexAt(offset); seg > 0 {
+		track.markSegmentUnreliable(seg)
+	}
+}
+
+func (c *codecScan) disruptAll(offset int64) {
+	seg := c.segmentIndexAt(offset)
+	for _, track := range c.tracks {
+		track.reset()
+		if seg > 0 {
+			track.markSegmentUnreliable(seg)
+		}
 	}
 }
 
@@ -69,65 +113,155 @@ func (c *codecScan) resetPending() {
 	}
 }
 
-func (c *codecScan) summarize(streams []Stream, source *mediaSource) ([]Stream, ProbeStatus) {
+func (c *codecScan) summarize(streams []Stream, source *mediaSource) ([]Stream, ProbeStatus, []Event) {
 	status := ProbeStatus{State: "disabled", Source: "native"}
 	if c.tracks == nil {
-		return streams, status
+		return streams, status, nil
 	}
 	status.State = "empty"
 	byPID := make(map[uint16]int, len(streams))
 	for index, stream := range streams {
 		byPID[stream.PID] = index
 	}
-	for pid, track := range c.tracks {
-		if track.stream.Metadata == nil && !track.pes.incomplete() {
+	pids := make([]uint16, 0, len(c.tracks))
+	for pid := range c.tracks {
+		pids = append(pids, pid)
+	}
+	slices.Sort(pids)
+
+	var findings []Event
+	for _, pid := range pids {
+		track := c.tracks[pid]
+		if track.stream.Metadata == nil && !track.pes.incomplete() && track.video.collectSPS {
 			if stream, valid := readSPS(track.video.nal, c.declared[pid].codec); valid {
-				track.save(stream, "sps", track.video.start)
+				track.save(stream, "sps", track.video.spsStart)
 			}
 		}
 		stream := track.stream
-		if stream.Metadata == nil {
-			continue
-		}
-		stream.PID = pid
-		if index, declared := byPID[pid]; declared {
-			base := streams[index]
-			if stream.Codec != base.Codec {
-				continue
+		index, declared := byPID[pid]
+		if stream.Metadata != nil {
+			stream.PID = pid
+			stream.Frames, stream.Keyframes = track.frames, track.keyframes
+			if declared {
+				base := streams[index]
+				if stream.Codec != base.Codec {
+					continue
+				}
+				stream.StreamType, stream.Language = base.StreamType, base.Language
+				streams[index] = stream
+			} else {
+				streams = append(streams, stream)
 			}
-			stream.StreamType, stream.Language = base.StreamType, base.Language
-			streams[index] = stream
-		} else {
-			streams = append(streams, stream)
+			stream.Metadata.Source = source.location(stream.Metadata.Offset)
+			status.State = "ok"
+		} else if declared && track.frames > 0 && (streams[index].Codec == "h264" || streams[index].Codec == "hevc") {
+			streams[index].Frames = track.frames
+			streams[index].Keyframes = track.keyframes
 		}
-		stream.Metadata.Source = source.location(stream.Metadata.Offset)
-		status.State = "ok"
+
+		activeVideo := (stream.Metadata != nil && stream.Kind == "video") ||
+			(declared && (streams[index].Codec == "h264" || streams[index].Codec == "hevc"))
+		if activeVideo && source.playlist && len(track.segments) > 0 {
+			segIndices := make([]int, 0, len(track.segments))
+			for segIndex := range track.segments {
+				segIndices = append(segIndices, segIndex)
+			}
+			slices.Sort(segIndices)
+			for _, segIndex := range segIndices {
+				state := track.segments[segIndex]
+				if state.unreliable || state.frames == 0 {
+					continue
+				}
+				pidCopy := pid
+				if state.keyframes == 0 {
+					findings = append(findings, at("hls_missing_keyframe", "notice", &pidCopy, state.firstFrame,
+						"HLS media segment contains video pictures without a keyframe (IDR/IRAP).",
+						"HLS 媒体切片包含视频图像，但未检测到关键帧（IDR/IRAP）。"))
+				} else if state.leadingNonKey {
+					findings = append(findings, at("hls_leading_non_keyframe", "notice", &pidCopy, state.firstNonKeyFrame,
+						"HLS media segment starts with non-keyframe video pictures before its first keyframe.",
+						"HLS 媒体切片在首个关键帧之前出现了非关键帧视频图像。"))
+				}
+			}
+		}
 	}
 	sort.Slice(streams, func(i, j int) bool { return streams[i].PID < streams[j].PID })
-	return streams, status
+	return streams, status, findings
 }
 
 type codecTrack struct {
-	pes    codecPES
-	kind   string
-	video  spsScan
-	audio  adtsScan
-	stream Stream
+	pes       codecPES
+	kind      string
+	video     videoScan
+	audio     adtsScan
+	stream    Stream
+	frames    int64
+	keyframes int64
+	segments  map[int]*segmentVideoState
 }
 
 func (t *codecTrack) reset() {
 	t.pes = codecPES{}
 	t.kind = ""
-	t.video = spsScan{}
+	t.video.reset()
 	t.audio = adtsScan{}
 }
 
-func (t *codecTrack) consume(p packet, where location, codec string) {
+func (t *codecTrack) markSegmentUnreliable(segIndex int) {
+	if t.segments == nil {
+		t.segments = make(map[int]*segmentVideoState)
+	}
+	state := t.segments[segIndex]
+	if state == nil {
+		state = &segmentVideoState{unreliable: true}
+		t.segments[segIndex] = state
+	} else if state.frames == 0 {
+		state.unreliable = true
+	}
+}
+
+func (t *codecTrack) recordPicture(obs pictureObservation, source *mediaSource) {
+	t.frames++
+	if obs.keyframe {
+		t.keyframes++
+	}
+	if source == nil || !source.playlist {
+		return
+	}
+	piece := source.at(obs.where.offset)
+	if piece == nil || piece.Initialization || piece.Error != "" {
+		return
+	}
+	if t.segments == nil {
+		t.segments = make(map[int]*segmentVideoState)
+	}
+	state := t.segments[piece.Index]
+	if state == nil {
+		state = &segmentVideoState{}
+		t.segments[piece.Index] = state
+	}
+	if state.frames == 0 {
+		state.firstFrame = obs.where
+		if !obs.keyframe {
+			state.leadingNonKey = true
+			state.firstNonKeyFrame = obs.where
+		}
+	}
+	state.frames++
+	if obs.keyframe {
+		state.keyframes++
+	}
+}
+
+func (t *codecTrack) consume(p packet, where location, codec string, source *mediaSource) {
 	if p.pusi {
 		if t.pes.incomplete() {
 			t.reset()
 		}
 		t.pes = codecPES{active: true}
+	}
+	if codec == "" && t.stream.Metadata != nil {
+		codec = t.stream.Codec
 	}
 	data, valid := t.pes.append(p.payload, codec != "")
 	if !valid {
@@ -150,17 +284,26 @@ func (t *codecTrack) consume(p packet, where location, codec string) {
 		kind = expected
 	}
 	if t.kind != kind {
-		t.video, t.audio = spsScan{}, adtsScan{}
+		t.video.reset()
+		t.audio = adtsScan{}
 		t.kind = kind
 	}
 	switch kind {
 	case "video":
-		if stream, found := t.video.append(data, where, codec); found {
-			t.save(stream, "sps", t.video.start)
-		}
+		t.video.append(data, where, codec, t.stream.Metadata == nil,
+			func(stream Stream, start location) {
+				stream.Metadata = &StreamMetadata{Header: "sps", PacketIndex: start.index, Offset: start.offset}
+				t.stream = stream
+			},
+			func(obs pictureObservation) {
+				t.recordPicture(obs, source)
+			},
+		)
 	case "audio":
-		if stream, found := t.audio.append(data, where, codec == ""); found {
-			t.save(stream, "adts", t.audio.firstFrame)
+		if t.stream.Metadata == nil {
+			if stream, found := t.audio.append(data, where, codec == ""); found {
+				t.save(stream, "adts", t.audio.firstFrame)
+			}
 		}
 	}
 }

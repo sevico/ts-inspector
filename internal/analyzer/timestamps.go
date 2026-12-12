@@ -247,8 +247,9 @@ func (s *scanner) observeTimestamp(pid uint16, group int, kind string, where loc
 		Epoch: epoch.report.ID, Offset: where.offset, PacketIndex: where.index,
 		PTS: value.pts, DTS: value.dts,
 	}
+	var extendedDTS int64
 	if value.dts != nil {
-		extendedDTS := extendTicks(*value.dts, adjacent)
+		extendedDTS = extendTicks(*value.dts, adjacent)
 		point.RelativeDTS = valuePtr(extendedDTS - epoch.report.OriginPTS)
 		s.compareDTS(pid, where, track, &point)
 		if point.DTSDelta != nil && *point.DTSDelta < 0 {
@@ -265,6 +266,15 @@ func (s *scanner) observeTimestamp(pid uint16, group int, kind string, where loc
 	}
 	presentation := extendTicks(value.pts, adjacent)
 	point.RelativePTS = presentation - epoch.report.OriginPTS
+	if value.dts != nil && presentation < extendedDTS {
+		delta := presentation - extendedDTS
+		event := at("pts_before_dts", "warning", valuePtr(pid), where,
+			"Presentation timestamp is earlier than decode timestamp in the same PES header.",
+			"同一 PES 包头中的显示时间戳（PTS）早于解码时间戳（DTS）。")
+		event.Expected = "PTS >= DTS"
+		event.Actual = fmt.Sprintf("%+.3f ms", float64(delta)*1000/timestampRate)
+		s.add(event)
+	}
 	track.adjacent = presentation
 	if point.RelativeDTS != nil {
 		track.adjacent = adjacent
